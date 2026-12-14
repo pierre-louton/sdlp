@@ -146,6 +146,48 @@ class PC_Admin {
         </table>
 
         <?php
+        // ── Délibération du jury ────────────────────────────────────────
+        $regle   = in_array( $s['regle_deliberation'] ?? '', PC_Jury::REGLES, true ) ? $s['regle_deliberation'] : 'majorite';
+        $nb_jury = count( get_users( [ 'role' => PC_ROLE_JURY, 'fields' => 'ID' ] ) );
+        $regles  = [
+            'majorite'  => [ __( 'Majorité', PC_TEXT_DOMAIN ), __( 'Décision quand tous les jurés ont voté : retenue s\'il y a au moins autant de « Retenir » que de « Refuser » (une égalité vaut retenue).', PC_TEXT_DOMAIN ) ],
+            'unanimite' => [ __( 'Unanimité', PC_TEXT_DOMAIN ), __( 'Décision quand tous les jurés ont voté : retenue seulement si tous ont choisi « Retenir ». Un seul « Refuser » suffit à écarter la photo.', PC_TEXT_DOMAIN ) ],
+            'quorum'    => [ __( 'Quorum', PC_TEXT_DOMAIN ), __( 'Décision dès que le nombre de votes ci-dessous est atteint, sans attendre les autres jurés : majorité des votes exprimés (une égalité vaut retenue).', PC_TEXT_DOMAIN ) ],
+        ];
+        ?>
+        <h2 style="margin-top:24px"><?php esc_html_e( 'Délibération du jury', PC_TEXT_DOMAIN ); ?></h2>
+        <table class="form-table">
+            <tr>
+                <th><?php esc_html_e( 'Règle de décision', PC_TEXT_DOMAIN ); ?></th>
+                <td>
+                    <fieldset>
+                    <?php foreach ( $regles as $cle => [ $libelle, $aide ] ) : ?>
+                        <label style="display:block;margin-bottom:8px">
+                            <input type="radio" name="pc_settings[regle_deliberation]" value="<?php echo esc_attr( $cle ); ?>" <?php checked( $regle, $cle ); ?>>
+                            <strong><?php echo esc_html( $libelle ); ?></strong> — <?php echo esc_html( $aide ); ?>
+                        </label>
+                    <?php endforeach; ?>
+                    </fieldset>
+                    <p class="description"><?php
+                        printf(
+                            /* translators: %d: nombre de comptes ayant le rôle juré */
+                            esc_html__( 'Jurés actuellement inscrits : %d. À choisir avant l\'ouverture du jury : un changement ne s\'applique qu\'aux photos encore en délibération, à leur prochain vote.', PC_TEXT_DOMAIN ),
+                            (int) $nb_jury
+                        );
+                    ?></p>
+                </td>
+            </tr>
+            <tr>
+                <th><label for="jury_quorum"><?php esc_html_e( 'Quorum (nombre de votes)', PC_TEXT_DOMAIN ); ?></label></th>
+                <td>
+                    <input type="number" min="1" max="50" id="jury_quorum" name="pc_settings[jury_quorum]"
+                           value="<?php echo esc_attr( $s['jury_quorum'] ?? 3 ); ?>" class="small-text">
+                    <p class="description"><?php esc_html_e( 'Utilisé seulement avec la règle « Quorum ». Défaut : 3.', PC_TEXT_DOMAIN ); ?></p>
+                </td>
+            </tr>
+        </table>
+
+        <?php
         // ── Photos ──────────────────────────────────────────────────────
         ?>
         <h2 style="margin-top:24px"><?php esc_html_e( 'Photos', PC_TEXT_DOMAIN ); ?></h2>
@@ -394,6 +436,10 @@ class PC_Admin {
         $clean['relance_offset_1']             = max( 0, min( 60, (int) ( $data['relance_offset_1'] ?? 10 ) ) );
         $clean['relance_offset_2']             = max( 0, min( 60, (int) ( $data['relance_offset_2'] ?? 5 ) ) );
         $clean['poids_max_mo']                 = max( 1, min( 100, (int) ( $data['poids_max_mo'] ?? 40 ) ) );
+        // Délibération du jury : règle dans la liste connue, quorum borné
+        $clean['regle_deliberation']           = in_array( $clean['regle_deliberation'] ?? '', PC_Jury::REGLES, true )
+            ? $clean['regle_deliberation'] : PC_Settings::get( 'regle_deliberation', 'majorite' );
+        $clean['jury_quorum']                  = max( 1, min( 50, (int) ( $data['jury_quorum'] ?? PC_Settings::get( 'jury_quorum', 3 ) ) ) );
         $clean['rgpd_texte']                   = isset( $data['rgpd_texte'] ) ? sanitize_textarea_field( $data['rgpd_texte'] ) : PC_Settings::get( 'rgpd_texte', '' );
         // Dates calendrier : normalisées en heure murale du fuseau du site (Y-m-d H:i:s).
         foreach ( [ 'date_ouverture', 'date_fermeture_depot' ] as $dk ) {

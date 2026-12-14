@@ -71,7 +71,7 @@ la table `wp_pc_payments`. Les transitions de statut jury sont orchestrées par 
 | Constructeur de page | Elementor Free 3.x |
 | Email / CRM | Fluent CRM, Fluent Forms |
 
-**Environnements** : dev sur Laragon (Windows), prod sur O2Switch (AccelerateWP / cache Nginx).
+**Environnements** : dev local sur Apache 2.4 + MariaDB 13.1 + PHP 8.6 (Windows), prod sur O2Switch (AccelerateWP / cache Nginx).
 
 ## Installation
 

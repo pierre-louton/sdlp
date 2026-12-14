@@ -246,7 +246,12 @@ class PC_Security {
             $user = wp_signon( $creds, is_ssl() );
 
             if ( is_wp_error( $user ) ) {
-                $error = __( 'Identifiant ou mot de passe incorrect.', PC_TEXT_DOMAIN );
+                // « Email non vérifié » n'arrive qu'après un mot de passe correct
+                // (PC_Registration::bloquer_email_non_verifie) : on peut l'afficher sans
+                // révéler l'existence d'un compte. Toutes les autres erreurs restent génériques.
+                $error = 'pc_email_non_verifie' === $user->get_error_code()
+                    ? $user->get_error_message()
+                    : __( 'Identifiant ou mot de passe incorrect.', PC_TEXT_DOMAIN );
             } else {
                 // Respecter le redirect_to s'il pointe vers notre domaine
                 $redirect_to = sanitize_url( $_POST['redirect_to'] ?? $_GET['redirect_to'] ?? '' );

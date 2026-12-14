@@ -38,12 +38,12 @@ Stripe → webhook checkout.session.completed → on_checkout_completed()
 | Colonnes `wp_pc_payments` | `payment_token` (varchar 64, indexée), `statut_paiement` (enum), `reference_externe` (varchar 255), `email_envoye_at`, `nb_relances`, `derniere_relance_at`, `montant_centimes`, `devise`, `methode` |
 | Webhook URL | `<home_url>/?pc_stripe_webhook=1` |
 
-**WP-CLI** : non installé sous ce Laragon. Utiliser le client MySQL directement :
-`C:\laragon\bin\mysql\mysql-8.4.3-winx64\bin\mysql.exe` (lecture pour vérifier, écriture pour setup de test en dev uniquement).
+**WP-CLI** : `C:\wp-cli\wp.bat`, depuis PowerShell. Sinon, client MySQL direct :
+`C:\Program Files\MariaDB 13.1\bin\mysql.exe` (lecture pour vérifier, écriture pour setup de test en dev uniquement).
 
 ### ⚠️ Piège timezone à vérifier
 
-CLAUDE.md documente Laragon MySQL en **UTC**. Mesure du 2026-06-03 : ce MySQL répond en heure **locale (+02:00)**. Avant de juger un cron « en retard » ou « en cooldown », comparer `email_envoye_at` / `derniere_relance_at` avec `NOW()` **du même serveur**, jamais avec l'heure UTC. À reconfirmer selon la machine.
+En local, MariaDB et PHP sont tous deux en Europe/Paris ; en prod (O2Switch), rien ne le garantit. Avant de juger un cron « en retard » ou « en cooldown », comparer `email_envoye_at` / `derniere_relance_at` avec `NOW()` **du même serveur**, jamais avec l'heure UTC. À reconfirmer selon la machine.
 
 ### 🚧 Bloquants config Stripe (à régler avant scénarios 4–7)
 

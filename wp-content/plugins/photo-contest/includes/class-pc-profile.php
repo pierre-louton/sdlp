@@ -83,6 +83,8 @@ class PC_Profile {
         // Marquer le profil complet si tous les champs obligatoires sont renseignés
         $sanitized['profil_complet'] = $this->is_profile_data_complete( $sanitized ) ? 1 : 0;
 
+        $etait_complet = $this->is_profile_complete( $user_id );
+
         if ( $exists ) {
             $wpdb->update( $table, $sanitized, [ 'user_id' => $user_id ] );
         } else {
@@ -91,7 +93,54 @@ class PC_Profile {
         }
 
         // rows_affected = 0 quand les données sont identiques — on vérifie l'absence d'erreur SQL
-        return $wpdb->last_error === '';
+        $ok = $wpdb->last_error === '';
+
+        if ( $ok ) {
+            $this->notifier( $user_id, $etait_complet );
+        }
+        return $ok;
+    }
+
+    /**
+     * Après un enregistrement du profil ou du règlement :
+     *  - pc_profile_updated à chaque enregistrement (PC_Fluent_CRM met à jour le contact) ;
+     *  - pc_profile_completed une seule fois, au passage à « inscription terminée »
+     *    (email vérifié, profil complet, règlement accepté).
+     *
+     * @param bool $etait_complet État de l'inscription AVANT l'enregistrement.
+     */
+    private function notifier( int $user_id, bool $etait_complet ): void {
+        /**
+         * Profil ou règlement enregistré.
+         *
+         * @param int $user_id
+         */
+        do_action( 'pc_profile_updated', $user_id );
+
+        if ( ! $etait_complet && $this->is_profile_complete( $user_id ) ) {
+            $this->marquer_inscription_terminee( $user_id );
+        }
+    }
+
+    /**
+     * Déclenche pc_profile_completed au plus une fois par candidat.
+     * Le marqueur user meta pc_inscription_terminee protège contre un second
+     * déclenchement : cron de vérification d'email en retard
+     * (PC_Registration::traiter_email_verifie()) ou deux enregistrements simultanés.
+     */
+    public function marquer_inscription_terminee( int $user_id ): void {
+        // add_user_meta( unique = true ) renvoie false si le marqueur existe déjà
+        if ( ! add_user_meta( $user_id, 'pc_inscription_terminee', time(), true ) ) {
+            return;
+        }
+
+        /**
+         * Inscription terminée (email vérifié, profil complet, règlement accepté).
+         * Déclenché une seule fois par candidat.
+         *
+         * @param int $user_id
+         */
+        do_action( 'pc_profile_completed', $user_id );
     }
 
     /**
@@ -107,12 +156,22 @@ class PC_Profile {
             'reglement_date'    => current_time( 'mysql' ),
         ];
 
+        $etait_complet = $this->is_profile_complete( $user_id );
+
         if ( $exists ) {
-            return (bool) $wpdb->update( $table, $data, [ 'user_id' => $user_id ] );
+            $wpdb->update( $table, $data, [ 'user_id' => $user_id ] );
+        } else {
+            $data['user_id'] = $user_id;
+            $wpdb->insert( $table, $data );
         }
 
-        $data['user_id'] = $user_id;
-        return (bool) $wpdb->insert( $table, $data );
+        // Comme save_profile() : on teste l'absence d'erreur SQL, pas le nombre de lignes
+        $ok = $wpdb->last_error === '';
+
+        if ( $ok ) {
+            $this->notifier( $user_id, $etait_complet );
+        }
+        return $ok;
     }
 
     // ──────────────────────────────────────────────────────────────────────
@@ -120,14 +179,13 @@ class PC_Profile {
     // ──────────────────────────────────────────────────────────────────────
 
     /**
-     * Vérifie si un profil est complet (tous champs obligatoires renseignés).
+     * Vérifie si le candidat a terminé son inscription : email vérifié,
+     * champs obligatoires renseignés et règlement accepté.
+     * Conditionne l'accès à l'espace candidat et le dépôt de photos.
+     * Source de vérité unique : PC_Registration::get_etape().
      */
     public function is_profile_complete( int $user_id ): bool {
-        $profile = $this->get_profile( $user_id );
-        if ( ! $profile ) {
-            return false;
-        }
-        return (bool) $profile['profil_complet'] && (bool) $profile['reglement_accepte'];
+        return PC_Registration::get_etape( $user_id ) === 'complet';
     }
 
     /**

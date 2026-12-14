@@ -64,7 +64,7 @@ Si le code appelle `wp_set_auth_cookie`, `wp_safe_redirect`, `header`, `setcooki
 
 ### Cache et déploiement
 - [ ] Si un asset (CSS/JS) est modifié, sa version (`?v=...`) est incrémentée
-- [ ] Pas de chemin local hardcodé (`C:\laragon\...`)
+- [ ] Pas de chemin local hardcodé (`C:\www\...`, `C:\Apache24\...`)
 - [ ] Pas de clés Stripe ou secrets dans le code
 
 ## Format du rapport

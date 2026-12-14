@@ -22,16 +22,19 @@ Ce skill décrit le fonctionnement attendu de chaque module. Il sert de référe
 │  2. VÉRIFICATION EMAIL                                          │
 │     Clic sur lien dans email → ?pc_verify_email=token           │
 │     → validation token, marquage email_verifie=1                │
+│     → cron pc_cron_email_verifie → hook pc_candidat_email_verifie│
+│       (Fluent CRM : contact + liste « Candidats »)              │
 │     → wp_set_auth_cookie() (connexion automatique)              │
 │     → redirection vers /mon-profil/                             │
 └────────────────────────────┬────────────────────────────────────┘
                              ↓
 ┌─────────────────────────────────────────────────────────────────┐
-│  3. COMPLÉTION DU PROFIL                                        │
+│  3. COMPLÉTION DU PROFIL + RÈGLEMENT                            │
 │     /mon-profil/ [photo_contest_profile]                        │
 │     → nom, prénom, adresse, téléphone, date naissance           │
 │     → enregistrement dans wp_pc_profiles                        │
-│     → sync Fluent CRM (liste "Candidats")                       │
+│     → pc_profile_updated à chaque enregistrement (sync CRM)     │
+│     → pc_profile_completed une seule fois (inscription finie)   │
 └────────────────────────────┬────────────────────────────────────┘
                              ↓
 ┌─────────────────────────────────────────────────────────────────┐

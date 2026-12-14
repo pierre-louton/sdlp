@@ -17,6 +17,12 @@ defined( 'ABSPATH' ) || exit;
  */
 class PC_Registration {
 
+    /** Délai minimal entre deux envois du lien de vérification à un même candidat. */
+    public const DELAI_RENVOI_VERIF = 15 * MINUTE_IN_SECONDS;
+
+    /** Événement cron qui traite une vérification d'email hors de plugins_loaded (voir handle_verify_email). */
+    public const CRON_EMAIL_VERIFIE = 'pc_cron_email_verifie';
+
     private static ?self $instance = null;
 
     public static function get_instance(): self {
@@ -38,6 +44,71 @@ class PC_Registration {
         // AJAX inscription
         add_action( 'wp_ajax_nopriv_pc_register', [ $this, 'ajax_register' ] );
 
+        // Refuser la connexion d'un candidat dont l'email n'est pas vérifié.
+        // Priorité 40 : après PC_Security::limiter_tentatives (30), donc uniquement
+        // quand le mot de passe est correct — aucune information sur l'existence du compte.
+        add_filter( 'authenticate', [ $this, 'bloquer_email_non_verifie' ], 40 );
+
+        // AJAX : renvoi du lien depuis la page profil (candidat connecté, email non vérifié)
+        add_action( 'wp_ajax_pc_renvoyer_verification', [ $this, 'ajax_renvoyer_verification' ] );
+
+        // Traitement différé de la vérification d'email (après un init complet)
+        add_action( self::CRON_EMAIL_VERIFIE, [ $this, 'traiter_email_verifie' ] );
+    }
+
+    /**
+     * Filtre authenticate : un candidat dont l'email n'est pas vérifié ne peut pas
+     * se connecter. Le lien de vérification lui est renvoyé (au plus une fois
+     * par DELAI_RENVOI_VERIF, pour ne pas spammer sa boîte ni le SMTP).
+     *
+     * @param WP_User|WP_Error|null $user
+     * @return WP_User|WP_Error|null
+     */
+    public function bloquer_email_non_verifie( mixed $user ): mixed {
+        if ( ! $user instanceof WP_User || ! in_array( PC_ROLE_CANDIDAT, (array) $user->roles, true ) ) {
+            return $user;
+        }
+        if ( self::get_etape( $user->ID ) !== 'email_non_verifie' ) {
+            return $user;
+        }
+
+        $message = __( 'Votre adresse email n\'est pas encore confirmée.', PC_TEXT_DOMAIN )
+            . ' ' . $this->message_renvoi( $this->renvoyer_lien_verification( $user->ID ) );
+
+        return new WP_Error( 'pc_email_non_verifie', $message );
+    }
+
+    /**
+     * Renvoie le lien de vérification, sauf si un lien est parti il y a moins de
+     * DELAI_RENVOI_VERIF (renvoyer invaliderait le lien précédent).
+     *
+     * @return string 'envoye' | 'deja_envoye' | 'echec'
+     */
+    public function renvoyer_lien_verification( int $user_id ): string {
+        if ( get_transient( 'pc_verif_renvoi_' . $user_id ) ) {
+            return 'deja_envoye';
+        }
+        $user = get_userdata( $user_id );
+        if ( ! $user ) {
+            return 'echec';
+        }
+        return $this->envoyer_email_verification( $user_id, $user->user_email ) ? 'envoye' : 'echec';
+    }
+
+    /**
+     * Message affiché au candidat selon le résultat de renvoyer_lien_verification().
+     */
+    private function message_renvoi( string $statut ): string {
+        $minutes = (int) ( self::DELAI_RENVOI_VERIF / MINUTE_IN_SECONDS );
+        return match ( $statut ) {
+            'envoye'      => __( 'Nous venons de vous envoyer un lien de confirmation : cliquez dessus pour activer votre compte.', PC_TEXT_DOMAIN ),
+            'deja_envoye' => sprintf(
+                /* translators: %d : nombre de minutes */
+                __( 'Un lien de confirmation vous a été envoyé il y a moins de %d minutes : vérifiez votre boîte de réception (et vos courriers indésirables).', PC_TEXT_DOMAIN ),
+                $minutes
+            ),
+            default       => __( 'L\'envoi du lien de confirmation a échoué. Réessayez dans quelques minutes ou contactez l\'organisation.', PC_TEXT_DOMAIN ),
+        };
     }
 
     // ──────────────────────────────────────────────────────────────────
@@ -97,13 +168,10 @@ class PC_Registration {
         // Incrémenter le compteur IP
         set_transient( $key, $nb + 1, DAY_IN_SECONDS );
 
-        // Envoyer l'email de vérification
+        // Envoyer l'email de vérification.
+        // Pas de contact Fluent CRM à ce stade : il est créé et ajouté à la liste
+        // « Candidats » une fois l'email vérifié (hook pc_candidat_email_verifie).
         $this->envoyer_email_verification( $user_id, $email );
-
-        // Sync Fluent CRM
-        if ( class_exists( 'PC_Fluent_CRM' ) ) {
-            PC_Fluent_CRM::get_instance()->sync_contact( $user_id );
-        }
 
         return [
             'success' => true,
@@ -117,8 +185,12 @@ class PC_Registration {
 
     /**
      * Génère et envoie un token de vérification email.
+     * Chaque envoi invalide le lien précédent : en cas de succès, un transient bloque
+     * tout renvoi pendant DELAI_RENVOI_VERIF (voir renvoyer_lien_verification()).
+     *
+     * @return bool true si wp_mail() a accepté l'email.
      */
-    public function envoyer_email_verification( int $user_id, string $email ): void {
+    public function envoyer_email_verification( int $user_id, string $email ): bool {
         global $wpdb;
 
         $token    = bin2hex( random_bytes( 32 ) );
@@ -150,7 +222,11 @@ class PC_Registration {
             $nom_concours
         );
 
-        wp_mail( $email, $sujet, $message );
+        $envoye = wp_mail( $email, $sujet, $message );
+        if ( $envoye ) {
+            set_transient( 'pc_verif_renvoi_' . $user_id, 1, self::DELAI_RENVOI_VERIF );
+        }
+        return $envoye;
     }
 
     /**
@@ -172,7 +248,7 @@ class PC_Registration {
         // Nettoyer tout output déjà bufferisé (Elementor, cache plugins…)
         // pour garantir que wp_set_auth_cookie() et wp_safe_redirect() peuvent
         // envoyer leurs headers sans déclencher "headers already sent".
-        if ( ob_get_level() > 0 ) {
+        while ( ob_get_level() > 0 ) {
             ob_end_clean();
         }
 
@@ -180,7 +256,7 @@ class PC_Registration {
         $table = PC_Database::table( PC_Database::TABLE_EMAIL_TOKENS );
 
         // La comparaison expires_at > NOW() peut échouer sur des serveurs locaux
-        // (Laragon, WAMP) à cause d'un décalage de timezone entre PHP et MySQL.
+        // (WAMP, etc.) à cause d'un décalage de timezone entre PHP et MySQL.
         // On récupère le token sans filtrer sur la date et on compare côté PHP.
         $row = $wpdb->get_row( $wpdb->prepare(
             "SELECT * FROM {$table} WHERE token = %s AND type = 'email_verification' AND used = 0",
@@ -201,8 +277,17 @@ class PC_Registration {
 
         $user_id = (int) $row['user_id'];
 
-        // Marquer le token comme utilisé
-        $wpdb->update( $table, [ 'used' => 1 ], [ 'id' => $row['id'] ] );
+        // Marquer le token comme utilisé, de façon atomique : si deux clics arrivent
+        // en même temps, un seul obtient used 0 → 1 ; l'autre est traité comme un lien déjà utilisé.
+        $consomme = $wpdb->query( $wpdb->prepare(
+            "UPDATE {$table} SET used = 1 WHERE id = %d AND used = 0",
+            (int) $row['id']
+        ) );
+        if ( ! $consomme ) {
+            $login_slug = PC_Settings::get( 'login_slug', 'connexion' );
+            wp_safe_redirect( add_query_arg( 'pc_verify_error', '1', home_url( '/' . $login_slug . '/' ) ) );
+            exit;
+        }
 
         // Marquer l'email comme vérifié
         $profiles = PC_Database::table( PC_Database::TABLE_PROFILES );
@@ -212,6 +297,16 @@ class PC_Registration {
             $wpdb->update( $profiles, [ 'email_verifie' => 1 ], [ 'user_id' => $user_id ] );
         } else {
             $wpdb->insert( $profiles, [ 'user_id' => $user_id, 'email_verifie' => 1 ] );
+        }
+
+        // Les hooks métier (Fluent CRM…) sont différés : on est sur plugins_loaded et la
+        // requête se termine par exit avant init, or Fluent CRM n'attache ses déclencheurs
+        // d'automation que sur init. Le cron les exécute dans une requête complète.
+        $planifie = wp_schedule_single_event( time(), self::CRON_EMAIL_VERIFIE, [ $user_id ], true );
+        // duplicate_event = déjà planifié dans les 10 dernières minutes (double clic,
+        // préchargement du lien par un antivirus de messagerie) : cas normal, rien à signaler.
+        if ( is_wp_error( $planifie ) && $planifie->get_error_code() !== 'duplicate_event' ) {
+            error_log( 'PC_Registration::handle_verify_email : planification impossible pour l\'utilisateur ' . $user_id . ' : ' . $planifie->get_error_message() );
         }
 
         // Connecter l'utilisateur automatiquement
@@ -227,6 +322,31 @@ class PC_Registration {
             : home_url( '/' );
         wp_safe_redirect( add_query_arg( 'pc_email_verifie', '1', $profil_url ) );
         exit;
+    }
+
+    /**
+     * Cron CRON_EMAIL_VERIFIE : déclenche les hooks métier d'une vérification d'email.
+     */
+    public function traiter_email_verifie( int $user_id ): void {
+        if ( self::get_etape( $user_id ) === 'email_non_verifie' ) {
+            return;
+        }
+
+        /**
+         * Email du candidat vérifié (écouté par PC_Fluent_CRM : ajout à la liste « Candidats »).
+         * Déclenché par le cron, jamais pendant plugins_loaded.
+         *
+         * @param int $user_id
+         */
+        do_action( 'pc_candidat_email_verifie', $user_id );
+
+        // Compte historique dont le profil et le règlement étaient déjà faits :
+        // la vérification de l'email est la dernière étape, l'inscription est terminée.
+        // Si le cron passe en retard, le candidat a pu terminer entre-temps : le marqueur
+        // de PC_Profile::marquer_inscription_terminee() évite alors un second déclenchement.
+        if ( self::get_etape( $user_id ) === 'complet' ) {
+            PC_Profile::get_instance()->marquer_inscription_terminee( $user_id );
+        }
     }
 
     // ──────────────────────────────────────────────────────────────────
@@ -271,6 +391,27 @@ class PC_Registration {
         $result['success']
             ? wp_send_json_success( $result )
             : wp_send_json_error( $result );
+    }
+
+    /**
+     * AJAX : renvoi du lien de vérification depuis la page profil.
+     */
+    public function ajax_renvoyer_verification(): void {
+        check_ajax_referer( 'pc_renvoi_verif_nonce', 'nonce' );
+
+        $user_id = get_current_user_id();
+        if ( ! $user_id || ! PC_Roles::is_candidat( $user_id ) ) {
+            wp_send_json_error( [ 'message' => __( 'Non autorisé.', PC_TEXT_DOMAIN ) ] );
+        }
+        if ( self::get_etape( $user_id ) !== 'email_non_verifie' ) {
+            wp_send_json_error( [ 'message' => __( 'Votre adresse email est déjà confirmée.', PC_TEXT_DOMAIN ) ] );
+        }
+
+        $statut  = $this->renvoyer_lien_verification( $user_id );
+        $message = $this->message_renvoi( $statut );
+        $statut === 'echec'
+            ? wp_send_json_error( [ 'message' => $message ] )
+            : wp_send_json_success( [ 'message' => $message ] );
     }
 
     // ──────────────────────────────────────────────────────────────────

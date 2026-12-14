@@ -143,7 +143,7 @@ WHERE v1.photo_id = v2.photo_id
 ```
 
 ### Tokens expirés mais marqués utilisés
-Cas typique du bug timezone Laragon. Diagnostic :
+Cas typique d'un décalage de fuseau entre MySQL et PHP. Diagnostic :
 ```sql
 SELECT id, user_id, expires_at, used,
        (expires_at > NOW()) AS valide_selon_mysql,

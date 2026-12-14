@@ -86,9 +86,9 @@ class PC_Mailer {
             'relance_paiement'  => [
                 'titre'     => __( 'Relance des photos non réglées', PC_TEXT_DOMAIN ),
                 'quand'     => __( 'Envoyé aux candidats ayant au moins une photo non réglée, aux jours de relance réglés plus haut (J-10 / J-5 avant la clôture des dépôts), entre 8 h et 21 h.', PC_TEXT_DOMAIN ),
-                'variables' => $communes . ', {nb_photos}, {montant}, {date_cloture}, {jours}',
+                'variables' => $communes . ', {lien_paiement}, {nb_photos}, {montant}, {date_cloture}, {jours}',
                 'sujet'     => __( '[{nom_concours}] Plus que {jours} jours pour régler vos photos', PC_TEXT_DOMAIN ),
-                'corps'     => __( "Bonjour {prenom},\n\nVous avez déposé {nb_photos} photo(s) qui ne sont pas encore réglées ({montant}). Seules les photos réglées sont présentées au jury.\n\nLes dépôts ferment le {date_cloture}. Vous pouvez régler depuis votre espace candidat :\n{lien_espace}\n\nL'équipe {nom_concours}", PC_TEXT_DOMAIN ),
+                'corps'     => __( "Bonjour {prenom},\n\nVous avez déposé {nb_photos} photo(s) qui ne sont pas encore réglées ({montant}). Seules les photos réglées sont présentées au jury.\n\nLes dépôts ferment le {date_cloture}. Vous pouvez régler depuis votre profil, rubrique « Paiement de mes photos » :\n{lien_paiement}\n\nL'équipe {nom_concours}", PC_TEXT_DOMAIN ),
             ],
             'resultats'         => [
                 'titre'     => __( 'Résultats du jury', PC_TEXT_DOMAIN ),
@@ -205,6 +205,7 @@ class PC_Mailer {
                 $vars['{montant}']      = self::montant( (int) $caddy['montant_du_cts'] );
                 $vars['{date_cloture}'] = (string) ( $commun['date_cloture'] ?? '' );
                 $vars['{jours}']        = (string) $jours; // recalculé à l'envoi : un lot qui passe minuit reste juste
+                $vars['{lien_paiement}'] = $this->lien_paiement();
                 return $vars;
 
             case 'resultats':
@@ -293,6 +294,16 @@ class PC_Mailer {
     private function lien_espace(): string {
         $page_id = (int) get_option( 'pc_page_espace_candidat', 0 );
         return ( $page_id ? get_permalink( $page_id ) : '' ) ?: home_url( '/' );
+    }
+
+    /**
+     * Lien de paiement : le panier est sur la page profil (section #pcp-section-caddy),
+     * pas dans l'espace candidat.
+     */
+    private function lien_paiement(): string {
+        $page_id = (int) get_option( 'pc_page_profil', 0 );
+        $url     = $page_id ? get_permalink( $page_id ) : '';
+        return $url ? $url . '#pcp-section-caddy' : $this->lien_espace();
     }
 
     public static function montant( int $centimes ): string {
@@ -429,7 +440,7 @@ class PC_Mailer {
                 'nb_non_payees'  => $caddy['nb_non_payees'],
                 'montant_du_cts' => $caddy['montant_du_cts'],
                 'date_cloture'   => (string) ( $commun['date_cloture_iso'] ?? '' ),
-                'profil_url'     => $this->lien_espace(),
+                'profil_url'     => $this->lien_paiement(),
                 'rang'           => (int) ( $commun['rang'] ?? 0 ),
             ] );
         } catch ( \Throwable $e ) {

@@ -51,7 +51,7 @@ class PC_Fluent_CRM {
     /**
      * Vérifie que Fluent CRM est installé et actif.
      */
-    private function is_fluent_active(): bool {
+    public function is_fluent_active(): bool {
         return defined( 'FLUENTCRM' ) && function_exists( 'FluentCrmApi' );
     }
 
@@ -70,6 +70,9 @@ class PC_Fluent_CRM {
      *    désabonnement…), sauf case cochée → « subscribed ». Fluent CRM refuse de lui-même
      *    de réabonner un contact désabonné, rejeté ou plaignant.
      * La liste « Prochain concours » (fluent_list_prochain) suit la case dans les deux sens.
+     * Choix validé : décocher la case retire de cette liste mais ne rétrograde pas un contact
+     * « subscribed » (il a pu s'abonner ailleurs, ex. newsletter du club) ; le retrait complet
+     * passe par le lien de désabonnement des e-mails Fluent CRM.
      */
     public function sync_contact( int $user_id, array $extra_data = [] ): ?object {
         if ( ! $this->is_fluent_active() ) {
@@ -83,6 +86,17 @@ class PC_Fluent_CRM {
             return null;
         }
 
+        // Une erreur Fluent CRM ne doit jamais remonter aux appelants (webhook Stripe, relances, AJAX profil).
+        try {
+            return $this->sync_contact_fluent( $user, $profile, $extra_data );
+        } catch ( \Throwable $e ) {
+            error_log( 'PC_Fluent_CRM::sync_contact error (user ' . $user_id . '): ' . $e->getMessage() );
+            return null;
+        }
+    }
+
+    /** Corps de sync_contact(), voir sa documentation. */
+    private function sync_contact_fluent( WP_User $user, ?array $profile, array $extra_data ): ?object {
         $opt_in     = ! empty( $profile['opt_in_prochain'] );
         $contactApi = FluentCrmApi( 'contacts' );
         $existant   = $contactApi->getContact( $user->user_email );

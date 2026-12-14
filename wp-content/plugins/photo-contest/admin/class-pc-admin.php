@@ -1,5 +1,8 @@
 <?php defined( 'ABSPATH' ) || exit;
 class PC_Admin {
+    /** Réglages Fluent CRM : listes et tag, par ID (0 = non configuré). */
+    private const FLUENT_SETTINGS = [ 'fluent_list_candidats', 'fluent_list_retenus', 'fluent_list_prochain', 'fluent_tag_paye' ];
+
     private static ?self $instance = null;
     public static function get_instance(): self { self::$instance ??= new self(); return self::$instance; }
     private function __construct() {
@@ -244,9 +247,6 @@ class PC_Admin {
         echo '</tbody></table></div>';
     }
 
-    /** Réglages Fluent CRM : listes et tag, par ID (0 = non configuré). */
-    private const FLUENT_SETTINGS = [ 'fluent_list_candidats', 'fluent_list_retenus', 'fluent_list_prochain', 'fluent_tag_paye' ];
-
     /**
      * Section « Fluent CRM » : sélecteurs de listes et de tag.
      * Sans Fluent CRM actif, aucun champ n'est envoyé : les valeurs enregistrées sont conservées.
@@ -254,12 +254,12 @@ class PC_Admin {
     private function render_fluent_crm_settings( array $s ): void {
         echo '<h2 style="margin-top:24px">' . esc_html__( 'Fluent CRM', PC_TEXT_DOMAIN ) . '</h2>';
 
-        if ( ! defined( 'FLUENTCRM' ) || ! function_exists( 'FluentCrmApi' ) ) {
+        $crm = PC_Fluent_CRM::get_instance();
+        if ( ! $crm->is_fluent_active() ) {
             echo '<p>' . esc_html__( 'Fluent CRM n\'est pas actif : les listes ne peuvent pas être choisies.', PC_TEXT_DOMAIN ) . '</p>';
             return;
         }
 
-        $crm    = PC_Fluent_CRM::get_instance();
         $lists  = $crm->get_all_lists();
         $champs = [
             'fluent_list_candidats' => [
@@ -318,7 +318,7 @@ class PC_Admin {
         // Fluent CRM : IDs entiers, seulement s'ils ont été envoyés (Fluent CRM inactif → conservés)
         foreach ( self::FLUENT_SETTINGS as $fk ) {
             if ( array_key_exists( $fk, $data ) ) {
-                $clean[ $fk ] = absint( $data[ $fk ] );
+                $clean[ $fk ] = is_scalar( $data[ $fk ] ) ? absint( $data[ $fk ] ) : 0;
             }
         }
         // Phase 2 : bornes des nouveaux réglages

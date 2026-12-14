@@ -130,7 +130,8 @@ Les listes (`fluent_list_candidats`, `fluent_list_retenus`, `fluent_list_prochai
 - Seule la case du profil « Je souhaite être prévenu(e) du prochain concours » (`opt_in_prochain`) vaut consentement.
 - Nouveau contact (ou contact `pending`) : `transactional` sans la case (e-mails du concours et automations, jamais les campagnes), `subscribed` avec. Source `photo-contest`.
 - Contact existant (fichier du club, désabonné…) : statut **conservé**, sauf case cochée → `subscribed` (Fluent CRM refuse de lui-même de réabonner un désabonné).
-- Décocher la case retire de la liste "Prochain concours" sans toucher au statut.
+- Décocher la case retire de la liste "Prochain concours" sans toucher au statut (choix validé : un contact `subscribed` a pu s'abonner ailleurs, ex. newsletter du club ; le retrait complet passe par le lien de désabonnement des e-mails). Les campagnes du concours ciblent donc la liste "Prochain concours", jamais "tous les abonnés" ni la liste "Candidats".
+- Toute erreur Fluent CRM est interceptée dans `sync_contact()` (log + `null`) : elle ne remonte jamais au webhook Stripe ni aux réponses AJAX.
 - **Ne jamais remettre `'status' => 'subscribed'` en dur** dans les données de contact.
 
 ## Sécurité par rôle

@@ -93,6 +93,7 @@ Indépendant du déploiement : à faire tout de suite.
   ```
 - [ ] **Compter les contacts de candidats abonnés sans consentement.** Avant la PR #12, chaque candidat devenait contact « subscribed » (destinataire des campagnes) sans avoir coché la case. Sont comptés seulement : les contacts de candidats en « subscribed », sans la case cochée, hors import CSV du club, et rattachés à aucune liste du club. Ceux-là seront corrigés en phase 5.
   ```bash
+  [ "${LC:-0}" -gt 0 ] && [ "${LR:-0}" -gt 0 ] && echo "LC=$LC LR=$LR" || echo "STOP : renseigner LC et LR (étape précédente)"
   wp db query "SELECT COUNT(*) AS a_corriger FROM ${P}fc_subscribers s JOIN ${P}users u ON u.user_email = s.email JOIN ${P}usermeta m ON m.user_id = u.ID AND m.meta_key = '${P}capabilities' AND m.meta_value LIKE '%pc_candidat%' LEFT JOIN ${P}pc_profiles pr ON pr.user_id = u.ID WHERE s.status = 'subscribed' AND COALESCE(pr.opt_in_prochain, 0) = 0 AND COALESCE(s.source, '') <> 'csv' AND NOT EXISTS (SELECT 1 FROM ${P}fc_subscriber_pivot pv WHERE pv.subscriber_id = s.id AND pv.object_type LIKE '%Lists' AND pv.object_id NOT IN ($LC, $LR))"
   ```
 
@@ -122,14 +123,25 @@ Pas de migration de base : `PC_VERSION` reste `2.1.0`.
   ```bash
   wp eval 'foreach ( [ "fluent_list_candidats", "fluent_list_retenus", "fluent_list_prochain", "fluent_tag_paye" ] as $k ) echo $k, " = ", PC_Settings::get( $k ), PHP_EOL;'
   ```
-- [ ] **Corriger les contacts abonnés sans consentement** (comptés en phase 3). Ils passent en « transactional » : ils reçoivent toujours les e-mails du concours et les automations, mais plus les campagnes. Les ID modifiés sont d'abord enregistrés, pour pouvoir revenir en arrière (phase 7). Ensuite, les candidats qui ont coché la case sont resynchronisés : ils passent en « subscribed » et rejoignent la liste « Prochain concours ».
+- [ ] **Corriger les contacts abonnés sans consentement** (comptés en phase 3), en trois temps. Ils passent en « transactional » : ils reçoivent toujours les e-mails du concours et les automations, mais plus les campagnes.
+  - **Quand ?** Aucune campagne Fluent CRM ne doit être en cours d'envoi (Campagnes → statut « Working »).
+  - **Limite :** c'est un UPDATE SQL direct : il ne déclenche pas les hooks de Fluent CRM et n'apparaît pas dans l'historique des contacts.
+
+  **a. Enregistrer les ID à corriger** (pour le retour arrière de la phase 7) et comparer avec le compte de la phase 3. Le nombre peut avoir un peu augmenté : l'ancien code tournait encore entre-temps. Si `LC`/`LR` ont été perdus (nouvelle session SSH), les redéfinir d'abord.
   ```bash
+  [ "${LC:-0}" -gt 0 ] && [ "${LR:-0}" -gt 0 ] && echo "LC=$LC LR=$LR" || echo "STOP : renseigner LC et LR"
   W="FROM ${P}fc_subscribers s JOIN ${P}users u ON u.user_email = s.email JOIN ${P}usermeta m ON m.user_id = u.ID AND m.meta_key = '${P}capabilities' AND m.meta_value LIKE '%pc_candidat%' LEFT JOIN ${P}pc_profiles pr ON pr.user_id = u.ID WHERE s.status = 'subscribed' AND COALESCE(pr.opt_in_prochain, 0) = 0 AND COALESCE(s.source, '') <> 'csv' AND NOT EXISTS (SELECT 1 FROM ${P}fc_subscriber_pivot pv WHERE pv.subscriber_id = s.id AND pv.object_type LIKE '%Lists' AND pv.object_id NOT IN ($LC, $LR))"
   IDS=~/sauvegardes/contacts-crm-corriges-$(date +%Y%m%d-%H%M).txt
-  wp db query "SELECT s.id $W" --skip-column-names | grep -E "^[0-9]+$" > "$IDS"
-  wc -l < "$IDS"    # doit valoir le compte de la phase 3
+  [ "${LC:-0}" -gt 0 ] && [ "${LR:-0}" -gt 0 ] && wp db query "SELECT s.id $W" --skip-column-names | grep -E "^[0-9]+$" > "$IDS"
+  wc -l < "$IDS"    # à comparer avec le compte de la phase 3
+  ```
+  **b. Seulement si le nombre est cohérent**, passer ces contacts en « transactional » :
+  ```bash
   [ -s "$IDS" ] && wp db query "UPDATE ${P}fc_subscribers SET status = 'transactional' WHERE status = 'subscribed' AND id IN ($(paste -sd, "$IDS"))"
-  wp eval 'global $wpdb; foreach ( $wpdb->get_col( "SELECT user_id FROM " . PC_Database::table( PC_Database::TABLE_PROFILES ) . " WHERE opt_in_prochain = 1" ) as $id ) PC_Fluent_CRM::get_instance()->sync_contact( (int) $id );'
+  ```
+  **c. Resynchroniser les candidats qui ont coché la case** : ils passent en « subscribed » et rejoignent la liste « Prochain concours ». Attendu : `0 erreur(s)`.
+  ```bash
+  wp eval 'global $wpdb; $ok = 0; $ko = 0; foreach ( $wpdb->get_col( "SELECT user_id FROM " . PC_Database::table( PC_Database::TABLE_PROFILES ) . " WHERE opt_in_prochain = 1" ) as $id ) { try { PC_Fluent_CRM::get_instance()->sync_contact( (int) $id ) ? $ok++ : $ko++; } catch ( \Throwable $e ) { $ko++; echo $id, " : ", $e->getMessage(), PHP_EOL; } } echo $ok, " synchronisé(s), ", $ko, " erreur(s)", PHP_EOL;'
   ```
 - [ ] **Remplacer le formulaire de la page d'inscription par le shortcode** *(bloquant)*. Ouvrir la page dans Elementor, supprimer le widget Fluent Forms, ajouter un widget **Shortcode** contenant `[photo_contest_inscription]`, mettre à jour.
   ```bash

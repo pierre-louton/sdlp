@@ -39,7 +39,7 @@ Reconstruit après un crash disque : l'ancien environnement Laragon n'existe plu
 | Site | `C:\www\sdlp` → **https://localhost/sdlp** |
 | Base | `sdpc`, préfixe `wp_` (importée depuis un dump de prod) |
 | Sauvegardes | `C:\www\sdlp-backups\` (dumps SQL + zips de plugins, à faire avant toute opération risquée) |
-| Dernier commit du plugin | `C:\Users\laft\Documents\GitHub\sdlp` (clone de `pierre-louton/sdlp`) |
+| Dépôt git | `C:\www\sdlp` lui-même (`origin` = `https://github.com/pierre-louton/sdlp.git`, identifiants dans Git Credential Manager) |
 
 Plugins tiers actifs : Elementor, Essential Addons for Elementor (widget `eael-fluentform` de la page d'inscription), Fluent CRM, Fluent Forms, Fluent SMTP.
 

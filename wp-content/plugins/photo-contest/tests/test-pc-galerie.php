@@ -91,7 +91,15 @@ PC_Categories::delete( $catB );
 $wpdb->delete( $photos_t,   [ 'user_id' => $uid ] );
 $wpdb->delete( $profiles_t, [ 'user_id' => $uid ] );
 require_once ABSPATH . 'wp-admin/includes/user.php';
+$email_test = get_userdata( $uid )->user_email;
 wp_delete_user( $uid );
+// Contact créé par Fluent CRM à l'inscription du candidat de test.
+if ( class_exists( '\FluentCrm\App\Models\Subscriber' ) ) {
+    $contact = \FluentCrm\App\Models\Subscriber::where( 'email', $email_test )->first();
+    if ( $contact ) {
+        \FluentCrm\App\Services\Helper::deleteContacts( [ $contact->id ] );
+    }
+}
 
 echo "\n--------------------------------------------\n";
 echo "$tests tests · $failures échecs\n";

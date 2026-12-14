@@ -95,8 +95,8 @@ $p6 = $mk_photo(); // nouvelle photo non payée pour $uid
 $cibles = array_map( 'intval', PC_Payments::get_instance()->candidats_avec_photos_non_payees() );
 assertTrue( in_array( $uid, $cibles, true ), 'candidat avec photo non payée ciblé' );
 
-// ⚠️ execute_cloture agit sur toute la base — à lancer sur une base de dev uniquement.
-// Les photos en_attente/en_examen de TOUS les utilisateurs seront passées en refusee.
+// ⚠️ execute_cloture agit sur toute la base (photos de TOUS les candidats, catalogue,
+// réglages, file des e-mails de résultats) : elle tourne dans une transaction annulée.
 echo "\n== execute_cloture : retenue -> au_catalogue, restantes -> refusee, aucun paiement créé ==\n";
 $wpdb->update( $photos_t, [ 'statut' => 'retenue' ],    [ 'id' => $p4 ] );
 $wpdb->update( $photos_t, [ 'statut' => 'en_attente' ], [ 'id' => $p5 ] );
@@ -104,20 +104,34 @@ PC_Settings::set( 'cloture_effectuee_at', 0 );
 PC_Settings::set( 'cloture_en_cours', 0 );
 $paiements_avant = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$payments_t}" );
 
+$wpdb->query( 'START TRANSACTION' );
+try {
 PC_Payments::execute_cloture();
 
 assertEq( 'au_catalogue', $wpdb->get_var( $wpdb->prepare( "SELECT statut FROM {$photos_t} WHERE id=%d", $p4 ) ), 'retenue -> au_catalogue' );
 assertEq( 'refusee',      $wpdb->get_var( $wpdb->prepare( "SELECT statut FROM {$photos_t} WHERE id=%d", $p5 ) ), 'en_attente restante -> refusee' );
 $paiements_apres = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$payments_t}" );
 assertEq( $paiements_avant, $paiements_apres, 'aucune ligne de paiement créée à la clôture' );
-PC_Settings::set( 'cloture_effectuee_at', 0 );
-PC_Settings::set( 'cloture_en_cours', 0 );
+} finally {
+    $wpdb->query( 'ROLLBACK' );
+    wp_cache_flush();
+}
+$autres = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$photos_t} WHERE user_id <> %d AND updated_at >= NOW() - INTERVAL 1 MINUTE", $uid ) );
+assertEq( 0, $autres, 'clôture annulée : aucune photo des autres candidats modifiée' );
 
 // ── Nettoyage ──
 $wpdb->delete( $payments_t, [ 'user_id' => $uid ] );
 $wpdb->delete( $photos_t,   [ 'user_id' => $uid ] );
 require_once ABSPATH . 'wp-admin/includes/user.php';
+$email_test = get_userdata( $uid )->user_email;
 wp_delete_user( $uid );
+// Contact créé par Fluent CRM à l'inscription du candidat de test.
+if ( class_exists( '\FluentCrm\App\Models\Subscriber' ) ) {
+    $contact = \FluentCrm\App\Models\Subscriber::where( 'email', $email_test )->first();
+    if ( $contact ) {
+        \FluentCrm\App\Services\Helper::deleteContacts( [ $contact->id ] );
+    }
+}
 
 echo "\n--------------------------------------------\n";
 echo "$tests tests · $failures échecs\n";

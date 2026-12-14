@@ -252,27 +252,33 @@ class PC_Payments {
         $reference = (string) ( $session->payment_intent ?? $session->id );
         $tag_paye  = (int) PC_Settings::get( 'fluent_tag_paye', 0 );
         $user_id   = 0;
+        $nb_payees = 0;
+        $montant   = 0;
         foreach ( $rows as $row ) {
-            $wpdb->update(
+            // Condition sur en_attente : si deux livraisons du webhook arrivent en parallèle,
+            // seule celle qui fait réellement passer la ligne la compte (pas d'e-mail en double).
+            $n = $wpdb->update(
                 $table,
                 [
                     'statut_paiement'   => 'paiement_recu',
                     'reference_externe' => $reference,
                     'methode'           => 'stripe_checkout',
                 ],
-                [ 'id' => (int) $row->id ]
+                [ 'id' => (int) $row->id, 'statut_paiement' => 'en_attente' ]
             );
             // NE PAS changer le statut jury de la photo : elle reste en_attente, juste « payée ».
             $user_id = (int) $row->user_id; // toutes les lignes d'un token partagent le même candidat
+            if ( $n ) {
+                $nb_payees++;
+                $montant += (int) $row->montant_centimes;
+            }
         }
 
-        if ( $user_id > 0 ) {
-            // E-mail de confirmation envoyé par le plugin (n'échoue jamais : erreurs journalisées).
-            PC_Mailer::get_instance()->envoyer( 'paiement_confirme', $user_id, [
-                'nb_photos'   => count( $rows ),
-                'montant_cts' => array_sum( array_map( fn( $r ) => (int) $r->montant_centimes, $rows ) ),
-            ] );
+        if ( $user_id > 0 && $nb_payees > 0 ) {
             do_action( 'pc_paiement_panier_recu', $user_id, $tag_paye );
+            // E-mail de confirmation par événement cron immédiat : la lenteur éventuelle du SMTP
+            // ne retarde ni le tag CRM ni la réponse à Stripe.
+            PC_Mailer::get_instance()->planifier_paiement_confirme( $user_id, $nb_payees, $montant, $reference );
         }
     }
 
@@ -484,12 +490,9 @@ class PC_Payments {
 
         // 4 bis. E-mail de résultats : un par candidat ayant au moins une photo payée (donc jugée),
         // envoyé par la file de PC_Mailer. Une seule fois par édition, même si la clôture est relancée.
-        $payments_t = PC_Database::table( PC_Database::TABLE_PAYMENTS );
-        PC_Mailer::get_instance()->planifier(
-            PC_Mailer::lot_resultats(),
-            'resultats',
-            $wpdb->get_col( "SELECT DISTINCT user_id FROM {$payments_t} WHERE statut_paiement = 'paiement_recu'" )
-        );
+        $payments_t   = PC_Database::table( PC_Database::TABLE_PAYMENTS );
+        $destinataires = $wpdb->get_col( "SELECT DISTINCT user_id FROM {$payments_t} WHERE statut_paiement = 'paiement_recu'" );
+        $mails_etat   = PC_Mailer::get_instance()->planifier( PC_Mailer::lot_resultats(), 'resultats', $destinataires );
 
         // 5. Trigger
         do_action( 'pc_cloture_jury_effectuee' );
@@ -497,6 +500,9 @@ class PC_Payments {
         return [
             'refused_count'      => $refused,
             'au_catalogue_count' => count( $retenue_ids ),
+            'mails_resultats'    => $mails_etat,
+            'mails_resultats_nb' => count( $destinataires ),
+            'mails_resultats_lot' => PC_Mailer::lot_resultats(),
         ];
     }
 

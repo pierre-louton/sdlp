@@ -380,8 +380,13 @@ class PC_Admin {
                     continue;
                 }
                 $brut   = wp_unslash( (string) $data[ $k . '_' . $partie ] );
-                $valeur = $partie === 'corps' ? sanitize_textarea_field( $brut ) : sanitize_text_field( $brut );
+                // Texte brut : balises retirées, mais ni « %20 » ni « < » isolé altérés
+                // (sanitize_*_field les casserait). Le sujet tient sur une ligne.
+                $valeur = wp_strip_all_tags( wp_check_invalid_utf8( $brut ) );
                 $valeur = str_replace( "\r\n", "\n", $valeur );
+                if ( $partie === 'sujet' ) {
+                    $valeur = trim( preg_replace( '/\s+/u', ' ', $valeur ) );
+                }
                 $clean[ $k . '_' . $partie ] = trim( $valeur ) === trim( str_replace( "\r\n", "\n", $m[ $partie ] ) ) ? '' : $valeur;
             }
         }

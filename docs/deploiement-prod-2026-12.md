@@ -104,7 +104,7 @@ Pas de migration de base : `PC_VERSION` reste `2.1.0`.
 
 - [ ] **Mettre en ligne le dossier du plugin `photo-contest`** *(bloquant)*, avec la méthode habituelle (SFTP ou git). **Ne pas supprimer `vendor/`** sur le serveur : il n'est pas versionné et les dépendances Composer n'ont pas changé. Fichiers modifiés :
   - `photo-contest.php`
-  - `admin/class-pc-admin.php`
+  - `admin/class-pc-admin.php`, `admin/class-pc-cloture-admin.php`, `admin/js/pc-cloture-admin.js`
   - `includes/class-pc-registration.php`, `class-pc-profile.php`, `class-pc-fluent-crm.php`, `class-pc-photos.php`, `class-pc-shortcodes.php`, `class-pc-settings.php`, `class-pc-payments.php`
   - `includes/class-pc-mailer.php` (nouveau)
   - `templates/profile.php`, `templates/inscription.php`
@@ -125,7 +125,8 @@ Pas de migration de base : `PC_VERSION` reste `2.1.0`.
   ```bash
   wp eval 'foreach ( [ "fluent_list_candidats", "fluent_list_retenus", "fluent_list_prochain", "fluent_tag_paye" ] as $k ) echo $k, " = ", PC_Settings::get( $k ), PHP_EOL;'
   ```
-- [ ] **Relire les e-mails aux candidats.** wp-admin → Photo Contest → Paramètres → section « E-mails aux candidats » : « Paiement reçu », « Relance des photos non réglées », « Résultats du jury ». Ajuster les textes si besoin et enregistrer. Vérifier aussi le **plafond d'envoi** de l'hébergement ou du SMTP configuré dans Fluent SMTP : la file envoie au plus 100 e-mails par passage du cron, soit jusqu'à 1 200 e-mails par heure avec un cron toutes les 5 minutes (relances et résultats).
+- [ ] **Relire les e-mails aux candidats.** wp-admin → Photo Contest → Paramètres → section « E-mails aux candidats » : « Paiement reçu », « Relance des photos non réglées », « Résultats du jury ». Ajuster les textes si besoin et enregistrer. Vérifier aussi le **plafond d'envoi** de l'hébergement ou du SMTP configuré dans Fluent SMTP. La file envoie au plus 100 e-mails par passage du cron (relances et résultats). Avec `DISABLE_WP_CRON` et une tâche cPanel toutes les 5 minutes, cela fait au plus environ 1 200 e-mails par heure. Avec le cron déclenché par les visiteurs, le débit monte jusqu'à environ 6 000 par heure : si le SMTP a un plafond horaire, passer à la tâche cPanel. Les relances ne partent qu'entre 8 h et 21 h. ⚠️ L'e-mail « Paiement reçu » est actif dès la mise en ligne : tout paiement reçu à partir de là le déclenche (le décocher ici pour le reporter).
+- [ ] **Vérifier le réglage « Édition »** (Photo Contest → Paramètres). Il identifie l'envoi des résultats du jury, qui ne part qu'**une fois par édition**. Vide, c'est l'année en cours. Avec une valeur fixe (« 2026 »), il faudra la changer avant la clôture de l'édition suivante, sinon les résultats ne partiront pas (le message de clôture le signale).
 - [ ] **Corriger les contacts abonnés sans consentement** (comptés en phase 3), en trois temps. Ils passent en « transactional » : ils reçoivent toujours les e-mails du concours et les automations, mais plus les campagnes.
   - **Quand ?** Aucune campagne Fluent CRM ne doit être en cours d'envoi (Campagnes → statut « Working »).
   - **Limite :** c'est un UPDATE SQL direct : il ne déclenche pas les hooks de Fluent CRM et n'apparaît pas dans l'historique des contacts.
@@ -229,7 +230,8 @@ Avec une vraie boîte e-mail : en prod, les e-mails partent pour de bon. Navigat
   ```
 - [ ] **File d'envoi des e-mails : aucun lot bloqué.** La section « E-mails aux candidats » des réglages affiche les envois en cours (« 120 / 3400 ») ; un lot qui n'avance plus signale un cron arrêté. Aucune ligne `PC_Mailer:` dans le journal.
   ```bash
-  wp option get pc_mails_lots --format=json
+  wp db query "SELECT option_name, LEFT(option_value, 80) AS valeur FROM ${P}options WHERE option_name LIKE 'pc\\_mails\\_%'"  # file_ = en cours, pos_ = curseur, fait_ = terminé
+  wp cron event list --hook=pc_cron_mail_paiement --fields=hook,args,next_run_relative
   wp cron event list --hook=pc_cron_envoi_mails --fields=hook,next_run_relative
   tail -n 200 wp-content/debug.log | grep "PC_Mailer"
   ```

@@ -13,9 +13,9 @@ WHERE option_name LIKE 'pc_%';
 -- Version du schéma BDD
 SELECT option_value FROM wp_options WHERE option_name = 'pc_db_version';
 
--- Slug de connexion configuré
-SELECT JSON_EXTRACT(option_value, '$.login_slug') 
-FROM wp_options WHERE option_name = 'pc_settings';
+-- Slug de connexion configuré : pc_settings est un tableau PHP sérialisé, pas du JSON
+-- (JSON_EXTRACT ne marche pas) ; passer par WP-CLI :
+--   wp option pluck pc_settings login_slug
 ```
 
 ## Pages mappées
@@ -77,7 +77,7 @@ GROUP BY statut;
 SELECT id, titre, statut, ratio_type, created_at 
 FROM wp_pc_photos 
 WHERE user_id = ?
-ORDER BY ordre ASC;
+ORDER BY ordre_affichage ASC;
 
 -- Photos jugées ou en délibération sans paiement reçu (anomalie : le paiement a lieu
 -- AVANT le jury, qui ne voit que les photos payées ; le statut de la photo ne bouge pas au paiement)
@@ -102,18 +102,18 @@ SELECT
     u.user_login,
     u.user_email,
     COUNT(v.id) AS nb_votes,
-    SUM(CASE WHEN v.vote = 'retenir' THEN 1 ELSE 0 END) AS retenu,
-    SUM(CASE WHEN v.vote = 'refuser' THEN 1 ELSE 0 END) AS refuse
+    SUM(CASE WHEN v.decision = 'retenue' THEN 1 ELSE 0 END) AS retenu,
+    SUM(CASE WHEN v.decision = 'refusee' THEN 1 ELSE 0 END) AS refuse
 FROM wp_users u
 INNER JOIN wp_usermeta m ON u.ID = m.user_id AND m.meta_key = 'wp_capabilities'
-LEFT JOIN wp_pc_jury_votes v ON v.juror_id = u.ID
+LEFT JOIN wp_pc_jury_votes v ON v.jury_user_id = u.ID
 WHERE m.meta_value LIKE '%jurymembre%'
 GROUP BY u.ID;
 
 -- Photos avec vote partagé (besoin de discussion)
 SELECT photo_id, 
-       SUM(CASE WHEN vote = 'retenir' THEN 1 ELSE 0 END) AS pour_retenir,
-       SUM(CASE WHEN vote = 'refuser' THEN 1 ELSE 0 END) AS pour_refuser
+       SUM(CASE WHEN decision = 'retenue' THEN 1 ELSE 0 END) AS pour_retenir,
+       SUM(CASE WHEN decision = 'refusee' THEN 1 ELSE 0 END) AS pour_refuser
 FROM wp_pc_jury_votes
 GROUP BY photo_id
 HAVING pour_retenir > 0 AND pour_refuser > 0;
@@ -148,7 +148,8 @@ SELECT
 FROM wp_pc_payments
 GROUP BY statut_paiement;
 
--- Paiements en attente depuis plus de 7 jours
+-- Lignes en attente depuis plus de 7 jours (paniers abandonnés : sans gravité, la ligne
+-- est remplacée au prochain passage en caisse du candidat)
 SELECT p.*, u.user_email
 FROM wp_pc_payments p
 INNER JOIN wp_users u ON u.ID = p.user_id
@@ -161,18 +162,18 @@ AND p.created_at < DATE_SUB(NOW(), INTERVAL 7 DAY);
 ```sql
 -- État du catalogue
 SELECT 
-    SUM(CASE WHEN inclus = 1 THEN 1 ELSE 0 END) AS inclus,
-    SUM(CASE WHEN inclus = 0 THEN 1 ELSE 0 END) AS exclus,
+    SUM(CASE WHEN inclus_catalogue = 1 THEN 1 ELSE 0 END) AS inclus,
+    SUM(CASE WHEN inclus_catalogue = 0 THEN 1 ELSE 0 END) AS exclus,
     COUNT(*) AS total
 FROM wp_pc_catalogue_items;
 
 -- Liste catalogue ordonnée
-SELECT c.ordre, c.titre_planche, c.format_tirage, c.inclus, u.user_email
+SELECT c.ordre_catalogue, c.titre_catalogue, c.tirage, c.inclus_catalogue, u.user_email
 FROM wp_pc_catalogue_items c
 INNER JOIN wp_pc_photos ph ON ph.id = c.photo_id
 INNER JOIN wp_users u ON u.ID = ph.user_id
-WHERE c.inclus = 1
-ORDER BY c.ordre ASC;
+WHERE c.inclus_catalogue = 1
+ORDER BY c.ordre_catalogue ASC;
 ```
 
 ## Réparations courantes
@@ -191,12 +192,15 @@ WHERE option_name LIKE '_transient_pc_login_attempts_%'
 -- Forcer un re-flush des rewrite rules
 DELETE FROM wp_options WHERE option_name = 'pc_login_rewrite_flushed';
 
--- Supprimer un candidat de test (remplacer USER_ID)
-DELETE FROM wp_pc_profiles WHERE user_id = USER_ID;
-DELETE FROM wp_pc_email_tokens WHERE user_id = USER_ID;
+-- Supprimer un candidat de test (remplacer USER_ID) : tables du plugin d'abord, rien
+-- n'est supprimé en cascade (fichiers des photos et contact Fluent CRM à part)
+DELETE FROM wp_pc_catalogue_items WHERE user_id = USER_ID;
+DELETE FROM wp_pc_jury_votes WHERE photo_id IN (SELECT id FROM wp_pc_photos WHERE user_id = USER_ID);
+DELETE FROM wp_pc_payments WHERE user_id = USER_ID;
 DELETE FROM wp_pc_photos WHERE user_id = USER_ID;
-DELETE FROM wp_usermeta WHERE user_id = USER_ID;
-DELETE FROM wp_users WHERE ID = USER_ID;
+DELETE FROM wp_pc_email_tokens WHERE user_id = USER_ID;
+DELETE FROM wp_pc_profiles WHERE user_id = USER_ID;
+-- puis le compte WordPress : wp user delete USER_ID --yes (et non un DELETE direct sur wp_users)
 ```
 
 ## Bonnes pratiques

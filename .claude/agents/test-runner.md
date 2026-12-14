@@ -115,7 +115,7 @@ wp user list --search='test-%@example.com' --field=ID | xargs -I {} wp user dele
 5. Tester les raccourcis clavier R, X, ←, →
 
 **Critères de succès** :
-- Entrées dans `wp_pc_jury_votes` avec `juror_id` du juré
+- Entrées dans `wp_pc_jury_votes` avec le `jury_user_id` du juré et `decision` = `retenue` ou `refusee`
 - Statut photo passe à `en_examen` au premier vote
 - Si seuil atteint → passage automatique à `retenue`/`refusee`
 
@@ -171,7 +171,7 @@ wp user list --search='test-%@example.com' --field=ID | xargs -I {} wp user dele
 **Critères d'échec** :
 - Erreur mPDF → vérifier que `composer install` a tourné
 - Accents cassés dans CSV → vérifier le BOM UTF-8 en début de fichier
-- Photo exclue présente dans l'export → bug logique, vérifier `WHERE inclus = 1`
+- Photo exclue présente dans l'export → bug logique, vérifier `WHERE inclus_catalogue = 1`
 
 ## Commandes utiles
 

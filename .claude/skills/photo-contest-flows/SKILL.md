@@ -39,62 +39,74 @@ Ce skill décrit le fonctionnement attendu de chaque module. Il sert de référe
 └────────────────────────────┬────────────────────────────────────┘
                              ↓
 ┌─────────────────────────────────────────────────────────────────┐
-│  4. DÉPÔT DE PHOTOS                                             │
+│  4. DÉPÔT DE PHOTOS (dépôts ouverts : depot_actif + dates)      │
 │     /mon-espace-candidat/ [photo_contest_gallery]               │
 │     → upload JPG (ratio 3:2 ou 2:3, ±5%)                        │
 │     → vignette générée via GD                                   │
 │     → titre lu depuis EXIF/IPTC, éditable                       │
 │     → quota max configurable (défaut 10)                        │
 │     → statut initial : "en_attente"                             │
+│     → supprimable par le candidat tant qu'en_attente/refusee    │
 └────────────────────────────┬────────────────────────────────────┘
                              ↓
-                  [PHASE JURY ACTIVE]
+┌─────────────────────────────────────────────────────────────────┐
+│  5. PAIEMENT (AVANT le jury, pendant les dépôts)                │
+│     → panier « Caddy » de /mon-profil/ (photos non réglées)     │
+│     → lignes wp_pc_payments "en_attente", Stripe Checkout       │
+│     → webhook checkout.session.completed                        │
+│     → "paiement_recu" (la PHOTO reste en_attente)               │
+│     → tag CRM « Payé » puis e-mail « Paiement reçu » (PC_Mailer)│
+│     → relances J-10 / J-5 des photos non réglées (PC_Mailer)    │
+└────────────────────────────┬────────────────────────────────────┘
+                             ↓
+                  [FERMETURE DES DÉPÔTS → PHASE JURY]
                              ↓
 ┌─────────────────────────────────────────────────────────────────┐
-│  5. DÉLIBÉRATION JURY                                           │
+│  6. DÉLIBÉRATION JURY                                           │
 │     /espace-jury/ [photo_contest_jury] (rôle jurymembre)        │
+│     → seules les photos PAYÉES, en_attente ou en_examen         │
 │     → vue anonymisée (pas de nom du photographe)                │
 │     → vote R/X par juré (avec commentaire optionnel)            │
+│     → premier vote : "en_examen"                                │
 │     → règle de décision : unanimité / majorité / quorum         │
 │     → transition automatique vers "retenue" ou "refusee"        │
 └────────────────────────────┬────────────────────────────────────┘
                              ↓
 ┌─────────────────────────────────────────────────────────────────┐
-│  6. SI RETENUE → PAIEMENT                                       │
-│     → statut "participation_demandee"                           │
-│     → Fluent CRM envoie email avec lien Stripe Checkout         │
-│     → candidat paie via Stripe                                  │
-│     → webhook checkout.session.completed                        │
-│     → statut "paiement_recu"                                    │
-│     → création entrée dans wp_pc_catalogue_items                │
+│  7. CLÔTURE DU JURY (admin : Photo Contest → Clôture)           │
+│     PC_Payments::execute_cloture()                              │
+│     → en_attente / en_examen restantes → "refusee"              │
+│     → "retenue" → "au_catalogue" + entrée wp_pc_catalogue_items │
+│     → jury fermé, catalogue_actif = true                        │
+│     → e-mail « Résultats du jury » (file PC_Mailer)             │
 └────────────────────────────┬────────────────────────────────────┘
                              ↓
 ┌─────────────────────────────────────────────────────────────────┐
-│  7. CATALOGUE                                                   │
-│     /catalogue/ [photo_contest_catalogue] (rôle pc_catalogue_editor) │
+│  8. CATALOGUE                                                   │
+│     /catalogue/ [photo_contest_catalogue] (pc_catalogue_editor) │
+│     → photos "au_catalogue" uniquement                          │
 │     → composition éditoriale, fiches œuvres                     │
 │     → export PDF print-ready (mPDF)                             │
 │     → export CSV (BOM UTF-8 pour Excel)                         │
 │     → export JSON (intégration InDesign)                        │
-│     → statut "au_catalogue"                                     │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
 ## Statuts photo
 
-Les statuts sont définis dans `PC_Photos::STATUTS` :
+Cinq statuts, libellés dans la constante `PC_STATUTS_PHOTO` (`photo-contest.php`), colonne `wp_pc_photos.statut` (VARCHAR, pas d'ENUM : `PC_Photos::update_statut()` refuse toute valeur hors de cette liste et émet `pc_photo_statut_changed`).
 
-| Statut | Déclencheur | Action suivante |
-|--------|-------------|-----------------|
-| `en_attente` | Dépôt par candidat | Visible dans galerie, attend jury |
-| `en_cours_examen` | Premier vote jury | Délibération en cours |
-| `retenue` | Décision jury collective | → `participation_demandee` automatique |
-| `refusee` | Décision jury collective | Email refus via Fluent CRM |
-| `participation_demandee` | Photo retenue | Email avec lien Stripe envoyé |
-| `paiement_recu` | Webhook Stripe OK | Création entrée catalogue |
-| `au_catalogue` | Inclusion dans catalogue | Disponible pour export |
+| Statut | Déclencheur | Suite |
+|--------|-------------|-------|
+| `en_attente` | Dépôt par le candidat | Présentée au jury **seulement si payée** ; supprimable par le candidat |
+| `en_examen` | Premier vote d'un juré (`PC_Jury::voter`) | Délibération en cours |
+| `retenue` | Délibération close (`PC_Jury::deliberer`, règle unanimité / majorité / quorum) | Passe `au_catalogue` à la clôture |
+| `refusee` | Délibération close, **ou** clôture du jury pour toute photo encore `en_attente` / `en_examen` (non payée ou non départagée) | Supprimable par le candidat ; listée « non retenue » dans l'e-mail de résultats si elle était payée |
+| `au_catalogue` | Clôture du jury (`PC_Payments::execute_cloture`) ; `PC_Catalogue` crée l'entrée `wp_pc_catalogue_items` | Composition et exports du catalogue |
 
-**Une transition n'est jamais manuelle** (sauf admin). Le code orchestrant est dans `PC_Jury` (pour retenue/refus) et `PC_Payments` (pour paiement_recu).
+**Le paiement est un champ à part** : `wp_pc_payments.statut_paiement` (`en_attente` à la création du panier, `paiement_recu` par le webhook Stripe, `echoue`, `rembourse`). Le webhook ne touche **jamais** `wp_pc_photos.statut`. Une photo est « payée » s'il existe pour elle une ligne `paiement_recu` (`PC_Payments::photo_est_payee()`).
+
+**Une transition n'est jamais manuelle** (sauf admin). Le code orchestrant est dans `PC_Jury` (`en_examen`, `retenue` / `refusee`) et `PC_Payments::execute_cloture()` (clôture). Les anciens statuts `en_cours_examen`, `participation_demandee` et `paiement_recu` (comme statut de photo) n'existent plus : ils datent du modèle où l'on payait après le jury.
 
 ## Pages WordPress requises et shortcodes
 
@@ -175,7 +187,7 @@ Les e-mails n'échouent jamais bruyamment : erreur ou refus de `wp_mail()` → `
 
 ### Éditeur catalogue (`pc_catalogue_editor`)
 - **Création du compte** : **désignation par l'administrateur uniquement** via wp-admin. Aucune voie d'inscription publique. Même règle que pour `jurymembre`.
-- Voit les photos payées (statut `paiement_recu` ou `au_catalogue`)
+- Voit les photos au catalogue (statut `au_catalogue`, entrées créées à la clôture du jury)
 - Compose le catalogue, exporte
 - Pas d'accès aux paiements ni aux paramètres
 
@@ -205,10 +217,7 @@ Pour diagnostiquer un problème métier, voir `references/diagnostic-bdd.md` qui
 ## Modules détaillés
 
 Pour aller plus loin sur un module spécifique, voir les fichiers de référence :
-- `references/m1-inscription.md` — flux d'inscription et vérification email (le plus complexe)
-- `references/m2-galerie.md` — gestion des photos, EXIF, vignettes
-- `references/m3-jury.md` — règles de délibération, anonymisation
-- `references/m4-paiements.md` — Stripe Checkout et webhook
-- `references/m5-catalogue.md` — exports PDF/CSV/JSON
+- `references/diagnostic-bdd.md` — requêtes SQL de diagnostic
+- `references/m4-paiements-tests.md` — plan de test du paiement (panier « Caddy », `/?pc_pay=`, Stripe Checkout, webhook)
 
 (Ces références peuvent être créées au fur et à mesure des interventions sur chaque module.)

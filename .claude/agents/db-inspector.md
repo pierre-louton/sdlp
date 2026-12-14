@@ -35,7 +35,7 @@ wp_pc_photos
 ├── ratio_value (float)
 ├── largeur, hauteur (pixels)
 ├── poids_octets
-├── statut ('en_attente'|'en_cours_examen'|'retenue'|'refusee'|'participation_demandee'|'paiement_recu'|'au_catalogue')
+├── statut ('en_attente'|'en_examen'|'retenue'|'refusee'|'au_catalogue') — VARCHAR, liste dans PC_STATUTS_PHOTO ; le paiement est dans wp_pc_payments, pas ici
 ├── ordre (int, pour tri candidat)
 └── created_at, updated_at
 
@@ -113,18 +113,26 @@ Avant **tout** UPDATE/DELETE :
 
 ## Cas classiques
 
-### Photos "retenues" mais sans demande de paiement
+### Photos jugées sans paiement (le jury ne doit voir que des photos payées)
 ```sql
--- Diagnostic
-SELECT ph.id, ph.titre, ph.statut, p.statut_paiement
+-- Diagnostic : photo en délibération ou jugée sans aucune ligne paiement_recu
+SELECT ph.id, ph.user_id, ph.statut
 FROM wp_pc_photos ph
-LEFT JOIN wp_pc_payments p ON p.photo_id = ph.id
-WHERE ph.statut = 'retenue';
+WHERE ph.statut IN ('en_examen', 'retenue', 'au_catalogue')
+  AND NOT EXISTS (SELECT 1 FROM wp_pc_payments p
+                  WHERE p.photo_id = ph.id AND p.statut_paiement = 'paiement_recu');
 
--- Cause probable : transition automatique cassée
--- Réparation : passer manuellement en participation_demandee
-UPDATE wp_pc_photos SET statut = 'participation_demandee' WHERE id IN (...);
--- Puis déclencher manuellement le hook qui envoie l'email
+-- Rappel du cycle : le paiement a lieu AVANT le jury et ne change pas le statut de la photo
+-- (elle reste en_attente). Cause probable : paiement remboursé après le vote, ou statut
+-- modifié à la main. Ne rien corriger sans l'utilisateur : la décision dépend du cas.
+```
+
+### Photos encore « retenue » après la clôture
+```sql
+-- La clôture (PC_Payments::execute_cloture) passe toutes les retenue en au_catalogue
+SELECT COUNT(*) FROM wp_pc_photos WHERE statut = 'retenue';
+-- Si > 0 alors que cloture_effectuee_at est renseigné : relancer la clôture depuis
+-- Photo Contest → Clôture (idempotente, et l'e-mail de résultats ne repart pas pour la même édition).
 ```
 
 ### Doublons de votes du jury

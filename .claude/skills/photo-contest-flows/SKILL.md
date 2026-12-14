@@ -118,11 +118,15 @@ Déclenchements automatiques par `PC_Fluent_CRM` :
 |-----------|-------------------|
 | Compte créé + email vérifié | Ajout à la liste "Candidats" |
 | Profil enregistré | Mise à jour des champs contact + liste "Prochain concours" selon la case `opt_in_prochain` |
-| Photo retenue | Ajout à la liste "Retenus" + email annonce |
-| Photo refusée | Trigger automation `pc_photo_refusee` |
-| Paiement demandé | Trigger automation `pc_participation_demandee` (avec lien Stripe personnalisé) |
-| Paiement reçu | Ajout du tag "Payé" + email confirmation |
-| Photo au catalogue | Trigger automation `pc_photo_au_catalogue` |
+| Photo retenue | Ajout à la liste "Retenus" (+ événement `pc_photo_retenue`) |
+| Photo refusée | Événement `pc_photo_refusee` |
+| Paiement reçu | Ajout du tag "Payé" (+ événement `pc_paiement_confirme`) |
+| Photo au catalogue | Événement `pc_photo_au_catalogue` |
+| Relance J-10 / J-5 | Événement `pc_relance_paiement` (émis par la file de `PC_Mailer`) |
+
+⚠️ Les « événements » (`fire_automation()`) ne déclenchent **rien** avec Fluent CRM Free 3.x : aucun déclencheur ne les écoute (« Custom Action Hook », « Tag Applied »… sont réservés à Pro, et aucune automation n'existe en base). Les e-mails aux candidats sont envoyés par `PC_Mailer` (section suivante). Si Fluent CRM Pro est installé un jour, ne pas recréer ces e-mails en automation : ils partiraient en double.
+
+⚠️ `fire_automation( $user_id, $event, … )` émet `do_action( $event, $contact, … )` : un écho **sous le même nom** que l'événement, avec un contact Fluent au lieu d'un `user_id`. `on_relance_paiement()` écoute `pc_relance_paiement` et ignore donc cet écho (argument non entier). C'est vrai pour **tous** les événements émis par `fire_automation()` (`pc_paiement_confirme`, `pc_photo_retenue`, `pc_photo_refusee`, `pc_photo_au_catalogue`…) : tout `add_action` ajouté un jour sur l'un de ces noms doit accepter `mixed` et ignorer un premier argument non entier, sinon TypeError.
 
 Les listes (`fluent_list_candidats`, `fluent_list_retenus`, `fluent_list_prochain`) et le tag (`fluent_tag_paye`) se choisissent dans `Photo Contest > Paramètres`, section « Fluent CRM ». Si Fluent CRM n'est pas actif, le plugin log et continue sans erreur (graceful degradation).
 
@@ -133,6 +137,26 @@ Les listes (`fluent_list_candidats`, `fluent_list_retenus`, `fluent_list_prochai
 - Décocher la case retire de la liste "Prochain concours" sans toucher au statut (choix validé : un contact `subscribed` a pu s'abonner ailleurs, ex. newsletter du club ; le retrait complet passe par le lien de désabonnement des e-mails). Les campagnes du concours ciblent donc la liste "Prochain concours", jamais "tous les abonnés" ni la liste "Candidats".
 - Toute erreur Fluent CRM est interceptée dans `sync_contact()` (log + `null`) : elle ne remonte jamais au webhook Stripe ni aux réponses AJAX.
 - **Ne jamais remettre `'status' => 'subscribed'` en dur** dans les données de contact.
+
+## E-mails aux candidats (`PC_Mailer`)
+
+Texte brut via `wp_mail()` (donc Fluent SMTP en prod, `pc-local-mail-catcher` en local). Sujet/texte modifiables dans `Photo Contest > Paramètres`, section « E-mails aux candidats » (vide = texte par défaut de `PC_Mailer::modeles()`), chaque e-mail désactivable (`mail_{type}_actif`).
+
+| Type | Quand | Envoi |
+|------|-------|-------|
+| `paiement_confirme` | Webhook Stripe `checkout.session.completed` (`on_token_checkout_completed`), une fois par panier : seules les lignes réellement passées de `en_attente` à `paiement_recu` comptent, donc ni un rejeu ni deux livraisons simultanées ne renvoient | Événement cron immédiat `pc_cron_mail_paiement`, **après** `pc_paiement_panier_recu` (tag CRM) : un SMTP lent ne retarde ni le tag ni la réponse à Stripe |
+| `relance_paiement` | Cron `pc_relance_impayes_daily`, à J-`relance_offset_1` / J-`relance_offset_2` de `date_fermeture_depot` ; panier relu et `{jours}` recalculé à l'envoi (un candidat qui a payé entre-temps n'est pas relancé, un lot qui passe minuit reste juste, rien après la fermeture) | File, lot `relance_{rang}_{Ymd}`, envoyé entre 8 h et 21 h seulement (filtre `pc_mails_plage_relances`, `[ début, fin ]`) |
+| `resultats` | `PC_Payments::execute_cloture()` : un e-mail par candidat ayant ≥1 photo **payée** ; liste ses photos retenues (`au_catalogue`) et non retenues ; candidats sans photo jugée ignorés | File, lot `resultats_{edition}` (réglage « Édition », sinon l'année) : un seul envoi par édition, même si la clôture est relancée. Le message de clôture dit si les e-mails partent ou **pourquoi ils ne partent pas** (déjà envoyés pour cette édition, e-mail désactivé) : à chaque nouvelle édition, changer le réglage « Édition » **avant** la clôture |
+
+**File d'envoi** : `planifier( lot_id, type, user_ids, commun )` renvoie un état (`planifie`, `deja_en_cours`, `deja_fait`, `desactive`, `aucun`, `invalide`). Seul un lot **terminé** est marqué fait : un e-mail désactivé ou sans destinataire au moment de l'appel ne bloque pas un envoi ultérieur. Chaque lot a ses propres options : `pc_mails_file_{lot}` (type, données communes, liste figée des destinataires), `pc_mails_pos_{lot}` (curseur), puis `pc_mails_fait_{lot}` une fois terminé ; `pc_mails_actif` (autoload) signale au filet `init` qu'il reste des lots. Ces options sont lues et écrites **en SQL direct**, jamais via `get_option()` : le cache d'options d'un autre processus pourrait être périmé et écraser un lot ajouté entre-temps.
+
+Le cron `pc_cron_envoi_mails` prend un **verrou atomique** (`pc_mails_verrou`, `INSERT IGNORE`, repris s'il n'est plus rafraîchi depuis 2 min), envoie au plus 100 e-mails ou 25 s par passage, puis se reprogramme 60 s plus tard. Le curseur est avancé **avant** chaque envoi : deux passages ne servent jamais le même destinataire. En contrepartie, une erreur fatale en plein envoi (timeout, mémoire) peut faire perdre cet e-mail **sans trace** dans le journal. Sans cron WordPress fonctionnel, rien ne part.
+
+**Débit** : 100 e-mails par passage. Avec `DISABLE_WP_CRON` et une tâche cPanel toutes les 5 min, au plus environ 1 200 par heure. Avec le cron déclenché par les visiteurs, le passage suivant part 60 s plus tard, donc jusqu'à environ 6 000 par heure si le site a du trafic. Si le SMTP a un plafond horaire, préférer la tâche cPanel.
+
+⚠️ `tests/test-pc-caddy.php` appelle `execute_cloture()`, qui agit sur **toute** la base : il l'exécute dans une transaction annulée. Tout nouveau test qui l'appelle doit faire de même.
+
+Les e-mails n'échouent jamais bruyamment : erreur ou refus de `wp_mail()` → `error_log( 'PC_Mailer: …' )`.
 
 ## Sécurité par rôle
 

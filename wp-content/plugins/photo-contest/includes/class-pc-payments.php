@@ -242,7 +242,7 @@ class PC_Payments {
         $table = PC_Database::table( PC_Database::TABLE_PAYMENTS );
 
         $rows = $wpdb->get_results( $wpdb->prepare(
-            "SELECT id, photo_id, user_id FROM {$table}
+            "SELECT id, photo_id, user_id, montant_centimes FROM {$table}
              WHERE payment_token = %s AND statut_paiement = 'en_attente'",
             $token
         ) );
@@ -252,22 +252,33 @@ class PC_Payments {
         $reference = (string) ( $session->payment_intent ?? $session->id );
         $tag_paye  = (int) PC_Settings::get( 'fluent_tag_paye', 0 );
         $user_id   = 0;
+        $nb_payees = 0;
+        $montant   = 0;
         foreach ( $rows as $row ) {
-            $wpdb->update(
+            // Condition sur en_attente : si deux livraisons du webhook arrivent en parallèle,
+            // seule celle qui fait réellement passer la ligne la compte (pas d'e-mail en double).
+            $n = $wpdb->update(
                 $table,
                 [
                     'statut_paiement'   => 'paiement_recu',
                     'reference_externe' => $reference,
                     'methode'           => 'stripe_checkout',
                 ],
-                [ 'id' => (int) $row->id ]
+                [ 'id' => (int) $row->id, 'statut_paiement' => 'en_attente' ]
             );
             // NE PAS changer le statut jury de la photo : elle reste en_attente, juste « payée ».
             $user_id = (int) $row->user_id; // toutes les lignes d'un token partagent le même candidat
+            if ( $n ) {
+                $nb_payees++;
+                $montant += (int) $row->montant_centimes;
+            }
         }
 
-        if ( $user_id > 0 ) {
+        if ( $user_id > 0 && $nb_payees > 0 ) {
             do_action( 'pc_paiement_panier_recu', $user_id, $tag_paye );
+            // E-mail de confirmation par événement cron immédiat : la lenteur éventuelle du SMTP
+            // ne retarde ni le tag CRM ni la réponse à Stripe.
+            PC_Mailer::get_instance()->planifier_paiement_confirme( $user_id, $nb_payees, $montant, $reference );
         }
     }
 
@@ -477,12 +488,21 @@ class PC_Payments {
         PC_Settings::set( 'cloture_en_cours',     0 );
         PC_Settings::set( 'cloture_effectuee_at', time() );
 
+        // 4 bis. E-mail de résultats : un par candidat ayant au moins une photo payée (donc jugée),
+        // envoyé par la file de PC_Mailer. Une seule fois par édition, même si la clôture est relancée.
+        $payments_t   = PC_Database::table( PC_Database::TABLE_PAYMENTS );
+        $destinataires = $wpdb->get_col( "SELECT DISTINCT user_id FROM {$payments_t} WHERE statut_paiement = 'paiement_recu'" );
+        $mails_etat   = PC_Mailer::get_instance()->planifier( PC_Mailer::lot_resultats(), 'resultats', $destinataires );
+
         // 5. Trigger
         do_action( 'pc_cloture_jury_effectuee' );
 
         return [
             'refused_count'      => $refused,
             'au_catalogue_count' => count( $retenue_ids ),
+            'mails_resultats'    => $mails_etat,
+            'mails_resultats_nb' => count( $destinataires ),
+            'mails_resultats_lot' => PC_Mailer::lot_resultats(),
         ];
     }
 
@@ -543,22 +563,19 @@ class PC_Payments {
                 continue; // déjà envoyée pour cette édition
             }
 
-            $profil_url = get_permalink( get_option( 'pc_page_profil' ) ) ?: home_url( '/' );
-
-            foreach ( $this->candidats_avec_photos_non_payees() as $user_id ) {
-                $caddy = $this->get_caddy( $user_id );
-                if ( $caddy['nb_non_payees'] <= 0 ) {
-                    continue;
-                }
-                // Hook consommé par PC_Fluent_CRM. Dégradation gracieuse si absent.
-                do_action( 'pc_relance_paiement', $user_id, [
-                    'nb_non_payees'  => $caddy['nb_non_payees'],
-                    'montant_du_cts' => $caddy['montant_du_cts'],
-                    'date_cloture'   => $end->format( 'Y-m-d' ),
-                    'profil_url'     => $profil_url,
-                    'rang'           => $rang,
-                ] );
-            }
+            // Envoi par la file de PC_Mailer (par lots, reprise sans doublon) : le panier est
+            // relu au moment de l'envoi, et le hook pc_relance_paiement y est toujours émis.
+            PC_Mailer::get_instance()->planifier(
+                'relance_' . $rang . '_' . $end->format( 'Ymd' ),
+                'relance_paiement',
+                $this->candidats_avec_photos_non_payees(),
+                [
+                    'date_cloture'     => wp_date( 'j F Y', ( new DateTimeImmutable( $fermeture, $tz ) )->getTimestamp() ),
+                    'date_cloture_iso' => $end->format( 'Y-m-d' ),
+                    'jours'            => $jours_restants,
+                    'rang'             => $rang,
+                ]
+            );
 
             update_option( $flag, time(), false );
         }

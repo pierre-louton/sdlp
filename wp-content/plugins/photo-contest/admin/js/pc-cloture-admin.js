@@ -28,8 +28,15 @@
       .then(res => {
         if (res.success) {
           msg.className = 'pc-msg-success';
-          msg.innerHTML = res.data.message + '<pre>' + JSON.stringify(res.data.report, null, 2) + '</pre>';
-          setTimeout(() => location.reload(), 2000);
+          msg.textContent = res.data.message;
+          const pre = document.createElement('pre');
+          pre.textContent = JSON.stringify(res.data.report, null, 2);
+          msg.appendChild(pre);
+          // E-mails de résultats non envoyés (déjà faits, désactivés) : laisser l'avertissement lisible.
+          const etat = res.data.report && res.data.report.mails_resultats;
+          if (etat === 'planifie' || etat === 'aucun' || etat === 'deja_en_cours') {
+            setTimeout(() => location.reload(), 4000);
+          }
         } else {
           msg.className = 'pc-msg-error';
           msg.textContent = res.data?.message || I18N.error_generic;

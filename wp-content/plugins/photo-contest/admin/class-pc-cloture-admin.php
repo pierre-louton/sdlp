@@ -40,7 +40,7 @@ class PC_Cloture_Admin {
     public function enqueue_assets( string $hook ): void {
         if ( strpos( $hook, 'photo-contest-cloture' ) === false ) return;
         wp_enqueue_style(  'pc-cloture-admin', PC_PLUGIN_URL . 'admin/css/pc-cloture-admin.css', [], PC_VERSION );
-        wp_enqueue_script( 'pc-cloture-admin', PC_PLUGIN_URL . 'admin/js/pc-cloture-admin.js', [], PC_VERSION, true );
+        wp_enqueue_script( 'pc-cloture-admin', PC_PLUGIN_URL . 'admin/js/pc-cloture-admin.js', [], PC_VERSION . '.1', true );
         wp_localize_script( 'pc-cloture-admin', 'pcClotureAdmin', [
             'ajaxUrl' => admin_url( 'admin-ajax.php' ),
             'nonce'   => wp_create_nonce( 'pc_cloture_nonce' ),
@@ -133,13 +133,26 @@ class PC_Cloture_Admin {
             ] );
         }
 
+        $nb_mails = (int) ( $result['mails_resultats_nb'] ?? 0 );
+        $edition  = substr( (string) ( $result['mails_resultats_lot'] ?? '' ), strlen( 'resultats_' ) );
+        $mails    = match ( (string) ( $result['mails_resultats'] ?? '' ) ) {
+            /* translators: %d: nombre de candidats */
+            'planifie'      => sprintf( _n( 'E-mail de résultats en cours d\'envoi à %d candidat.', 'E-mails de résultats en cours d\'envoi à %d candidats.', $nb_mails, PC_TEXT_DOMAIN ), $nb_mails ),
+            /* translators: %s: identifiant de l'édition */
+            'deja_fait'     => sprintf( __( 'E-mails de résultats NON envoyés : déjà envoyés pour l\'édition « %s ». Pour une nouvelle édition, changez le réglage « Édition » avant la clôture.', PC_TEXT_DOMAIN ), $edition ),
+            'deja_en_cours' => __( 'E-mails de résultats déjà en cours d\'envoi.', PC_TEXT_DOMAIN ),
+            'desactive'     => __( 'E-mails de résultats NON envoyés : cet e-mail est désactivé dans les réglages.', PC_TEXT_DOMAIN ),
+            'aucun'         => __( 'Aucun e-mail de résultats : aucun candidat n\'a de photo payée.', PC_TEXT_DOMAIN ),
+            default         => '',
+        };
+
         wp_send_json_success( [
-            'message' => sprintf(
+            'message' => trim( sprintf(
                 /* translators: 1: refusées, 2: au catalogue */
                 __( 'Clôture OK. %1$d refusées, %2$d passées au catalogue.', PC_TEXT_DOMAIN ),
                 (int) ( $result['refused_count']      ?? 0 ),
                 (int) ( $result['au_catalogue_count'] ?? 0 )
-            ),
+            ) . ' ' . $mails ),
             'report'  => $result,
         ] );
     }

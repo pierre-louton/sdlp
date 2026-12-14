@@ -67,6 +67,7 @@ function pc_load_plugin(): void {
     require_once PC_PLUGIN_DIR . 'includes/class-pc-payments.php';
     require_once PC_PLUGIN_DIR . 'includes/class-pc-catalogue.php';
     require_once PC_PLUGIN_DIR . 'includes/class-pc-fluent-crm.php';
+    require_once PC_PLUGIN_DIR . 'includes/class-pc-mailer.php';
     require_once PC_PLUGIN_DIR . 'includes/class-pc-rest-api.php';
     require_once PC_PLUGIN_DIR . 'includes/class-pc-shortcodes.php';
 
@@ -91,6 +92,7 @@ function pc_load_plugin(): void {
     PC_Payments::get_instance();
     PC_Catalogue::get_instance();
     PC_Fluent_CRM::get_instance();
+    PC_Mailer::get_instance();
     PC_REST_API::get_instance();
     PC_Shortcodes::get_instance();
 }
@@ -135,6 +137,9 @@ function pc_deactivate(): void {
     flush_rewrite_rules();
     wp_clear_scheduled_hook( 'pc_send_payment_email_batch' );
     wp_clear_scheduled_hook( 'pc_relance_impayes_daily' );
+    // File d'e-mails : les lots restent en base et reprennent à la réactivation
+    // (filet PC_Mailer::filet_file). Les confirmations de paiement en attente sont conservées.
+    wp_clear_scheduled_hook( 'pc_cron_envoi_mails' );
 }
 register_deactivation_hook( __FILE__, 'pc_deactivate' );
 
@@ -146,6 +151,10 @@ function pc_uninstall(): void {
     PC_Roles::remove();
     PC_Security::supprimer_mu_plugin();
     delete_option( 'pc_settings' );
+    // File des e-mails aux candidats (lots, curseurs, lots terminés, verrou).
+    global $wpdb;
+    $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( 'pc_mails_' ) . '%' ) );
+    wp_clear_scheduled_hook( 'pc_cron_envoi_mails' );
 }
 register_uninstall_hook( __FILE__, 'pc_uninstall' );
 

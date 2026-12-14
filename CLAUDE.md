@@ -17,7 +17,8 @@ Le plugin gère le cycle de vie complet d'un concours photo : inscription, dép�
 - **PHP** : 8.1 minimum (testé 8.3)
 - **WordPress** : 6.4 minimum (testé 6.9)
 - **Constructeur de page** : Elementor Free 3.x — **interactions complexes, voir skill `elementor-gotchas`**
-- **Email marketing** : Fluent CRM
+- **Email marketing** : Fluent CRM 3.x **Free** (listes, tags, campagnes ; aucun déclencheur d'automation pour les événements du plugin)
+- **E-mails aux candidats** : envoyés par le plugin (`PC_Mailer`, `wp_mail()` → Fluent SMTP), pas par Fluent CRM
 - **Formulaires** : Fluent Forms
 - **Paiements** : Stripe Checkout (SDK `stripe/stripe-php ^13.0`)
 - **PDF** : mPDF (`mpdf/mpdf ^8.2`)
@@ -65,7 +66,8 @@ wp-content/plugins/photo-contest/
 │   ├── class-pc-payments.php      # Stripe Checkout + webhook
 │   ├── class-pc-catalogue.php     # Composition catalogue + exports
 │   ├── class-pc-shortcodes.php    # Tous les shortcodes front
-│   └── class-pc-fluent-crm.php    # Intégration Fluent CRM
+│   ├── class-pc-fluent-crm.php    # Intégration Fluent CRM (contacts, listes, tags, consentement)
+│   └── class-pc-mailer.php        # E-mails aux candidats + file d'envoi par lots (cron)
 ├── admin/
 │   └── class-pc-admin.php         # Pages wp-admin : Paramètres, Paiements
 ├── public/
@@ -120,7 +122,7 @@ en_attente → en_cours_examen → retenue ─┐
 retenue → participation_demandee → paiement_recu → au_catalogue
 ```
 
-Les transitions sont automatiques. Le jury déclenche `retenue` ou `refusee`, le reste s'enchaîne via Fluent CRM + webhook Stripe.
+Les transitions sont automatiques. Le jury déclenche `retenue` ou `refusee`, le reste s'enchaîne via le webhook Stripe et la clôture du jury. Les e-mails aux candidats (paiement reçu, relances J-10/J-5, résultats à la clôture) sont envoyés par `PC_Mailer`, voir `skills/photo-contest-flows/SKILL.md`.
 
 ## Conventions de code — règles strictes
 

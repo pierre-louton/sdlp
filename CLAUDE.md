@@ -39,6 +39,7 @@ Reconstruit après un crash disque.
 | Site | `C:\www\sdlp` → **https://localhost/sdlp** |
 | Base | `sdpc`, préfixe `wp_` (importée depuis un dump de prod) |
 | Sauvegardes | `C:\www\sdlp-backups\` (dumps SQL + zips de plugins, à faire avant toute opération risquée) |
+| E-mails | **Aucun e-mail ne part en local** : le mu-plugin `pc-local-mail-catcher.php` (actif seulement si `WP_ENVIRONMENT_TYPE` = `local`, défini dans `wp-config.php`) enregistre chaque e-mail en `.eml` dans `wp-content/pc-mails-local/` (+ `journal.log`). Inactif en prod. |
 | Dépôt git | `C:\www\sdlp` lui-même (`origin` = `https://github.com/pierre-louton/sdlp.git`, identifiants dans Git Credential Manager) |
 
 Plugins tiers actifs : Elementor, Essential Addons for Elementor (widget `eael-fluentform` de la page d'inscription), Fluent CRM, Fluent Forms, Fluent SMTP.

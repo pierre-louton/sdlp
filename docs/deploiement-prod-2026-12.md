@@ -6,6 +6,7 @@ Mise en production des PR suivantes, fusionnées dans `main` en décembre 2026, 
 - [#9](https://github.com/pierre-louton/sdlp/pull/9) — Interception des e-mails en environnement local
 - [#10](https://github.com/pierre-louton/sdlp/pull/10) — Page `/inscription-photographe/` branchée sur `[photo_contest_inscription]`
 - [#12](https://github.com/pierre-louton/sdlp/pull/12) — Fluent CRM : consentement marketing (contacts « transactional » sauf case cochée, liste « Prochain concours »), réglages Fluent CRM dans wp-admin
+- [#13](https://github.com/pierre-louton/sdlp/pull/13) — E-mails aux candidats envoyés par le plugin (paiement reçu, relances J-10 / J-5, résultats du jury), file d'envoi par lots
 
 > **À faire en premier, même sans déployer :** supprimer en prod les soumissions du formulaire Fluent Forms « Inscription photographe ». Elles contiennent des mots de passe en clair (phase 2).
 
@@ -68,7 +69,7 @@ Indépendant du déploiement : à faire tout de suite.
   wp eval 'echo wp_get_environment_type(), PHP_EOL;'
   wp config get WP_ENVIRONMENT_TYPE
   ```
-- [ ] **Vérifier que le cron WordPress tourne** *(bloquant)*. L'ajout à la liste « Candidats » passe par l'événement cron `pc_cron_email_verifie`. Si `DISABLE_WP_CRON` vaut `true`, une tâche cron cPanel doit appeler `wp-cron.php` (par exemple toutes les 5 minutes, voir la dernière ligne). Aucune tâche ne doit être en retard de plusieurs heures.
+- [ ] **Vérifier que le cron WordPress tourne** *(bloquant)*. L'ajout à la liste « Candidats » passe par l'événement cron `pc_cron_email_verifie`, et les relances et résultats par la file d'envoi `pc_cron_envoi_mails` : sans cron, ces e-mails ne partent pas. Si `DISABLE_WP_CRON` vaut `true`, une tâche cron cPanel doit appeler `wp-cron.php` (par exemple toutes les 5 minutes, voir la dernière ligne). Aucune tâche ne doit être en retard de plusieurs heures.
   ```bash
   wp config get DISABLE_WP_CRON
   wp cron event list --fields=hook,next_run_relative --format=table | head -20
@@ -104,7 +105,8 @@ Pas de migration de base : `PC_VERSION` reste `2.1.0`.
 - [ ] **Mettre en ligne le dossier du plugin `photo-contest`** *(bloquant)*, avec la méthode habituelle (SFTP ou git). **Ne pas supprimer `vendor/`** sur le serveur : il n'est pas versionné et les dépendances Composer n'ont pas changé. Fichiers modifiés :
   - `photo-contest.php`
   - `admin/class-pc-admin.php`
-  - `includes/class-pc-registration.php`, `class-pc-profile.php`, `class-pc-fluent-crm.php`, `class-pc-photos.php`, `class-pc-shortcodes.php`, `class-pc-settings.php`
+  - `includes/class-pc-registration.php`, `class-pc-profile.php`, `class-pc-fluent-crm.php`, `class-pc-photos.php`, `class-pc-shortcodes.php`, `class-pc-settings.php`, `class-pc-payments.php`
+  - `includes/class-pc-mailer.php` (nouveau)
   - `templates/profile.php`, `templates/inscription.php`
   - `public/js/pc-profile.js`
 - [ ] **Mettre en ligne le mu-plugin `pc-local-mail-catcher.php`.** Inactif en prod ; il garde la prod alignée sur le dépôt. **Seulement si l'environnement « production » est confirmé (phase 3).** Les deux mu-plugins doivent être listés.
@@ -123,6 +125,7 @@ Pas de migration de base : `PC_VERSION` reste `2.1.0`.
   ```bash
   wp eval 'foreach ( [ "fluent_list_candidats", "fluent_list_retenus", "fluent_list_prochain", "fluent_tag_paye" ] as $k ) echo $k, " = ", PC_Settings::get( $k ), PHP_EOL;'
   ```
+- [ ] **Relire les e-mails aux candidats.** wp-admin → Photo Contest → Paramètres → section « E-mails aux candidats » : « Paiement reçu », « Relance des photos non réglées », « Résultats du jury ». Ajuster les textes si besoin et enregistrer. Vérifier aussi le **plafond d'envoi** de l'hébergement ou du SMTP configuré dans Fluent SMTP : la file envoie au plus 100 e-mails par passage du cron, soit jusqu'à 1 200 e-mails par heure avec un cron toutes les 5 minutes (relances et résultats).
 - [ ] **Corriger les contacts abonnés sans consentement** (comptés en phase 3), en trois temps. Ils passent en « transactional » : ils reçoivent toujours les e-mails du concours et les automations, mais plus les campagnes.
   - **Quand ?** Aucune campagne Fluent CRM ne doit être en cours d'envoi (Campagnes → statut « Working »).
   - **Limite :** c'est un UPDATE SQL direct : il ne déclenche pas les hooks de Fluent CRM et n'apparaît pas dans l'historique des contacts.
@@ -223,4 +226,10 @@ Avec une vraie boîte e-mail : en prod, les e-mails partent pour de bon. Navigat
 - [ ] **Pas d'événement `pc_cron_email_verifie` en retard.**
   ```bash
   wp cron event list --hook=pc_cron_email_verifie --fields=hook,args,next_run_relative
+  ```
+- [ ] **File d'envoi des e-mails : aucun lot bloqué.** La section « E-mails aux candidats » des réglages affiche les envois en cours (« 120 / 3400 ») ; un lot qui n'avance plus signale un cron arrêté. Aucune ligne `PC_Mailer:` dans le journal.
+  ```bash
+  wp option get pc_mails_lots --format=json
+  wp cron event list --hook=pc_cron_envoi_mails --fields=hook,next_run_relative
+  tail -n 200 wp-content/debug.log | grep "PC_Mailer"
   ```

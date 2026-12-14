@@ -67,6 +67,7 @@ function pc_load_plugin(): void {
     require_once PC_PLUGIN_DIR . 'includes/class-pc-payments.php';
     require_once PC_PLUGIN_DIR . 'includes/class-pc-catalogue.php';
     require_once PC_PLUGIN_DIR . 'includes/class-pc-fluent-crm.php';
+    require_once PC_PLUGIN_DIR . 'includes/class-pc-mailer.php';
     require_once PC_PLUGIN_DIR . 'includes/class-pc-rest-api.php';
     require_once PC_PLUGIN_DIR . 'includes/class-pc-shortcodes.php';
 
@@ -91,6 +92,7 @@ function pc_load_plugin(): void {
     PC_Payments::get_instance();
     PC_Catalogue::get_instance();
     PC_Fluent_CRM::get_instance();
+    PC_Mailer::get_instance();
     PC_REST_API::get_instance();
     PC_Shortcodes::get_instance();
 }

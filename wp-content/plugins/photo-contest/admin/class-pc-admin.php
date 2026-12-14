@@ -180,6 +180,7 @@ class PC_Admin {
             </tr>
         </table>
         <?php $this->render_fluent_crm_settings( $s ); ?>
+        <?php $this->render_mails_settings( $s ); ?>
         <h2 style="margin-top:24px"><?php esc_html_e( 'Données personnelles (RGPD)', PC_TEXT_DOMAIN ); ?></h2>
         <table class="form-table">
             <tr>
@@ -300,6 +301,54 @@ class PC_Admin {
         echo '</table>';
     }
 
+    /**
+     * Section « E-mails aux candidats » : activation, sujet et texte de chaque e-mail de PC_Mailer,
+     * plus l'état des envois groupés en cours. Un champ vide (ou égal au texte par défaut) suit
+     * le texte par défaut du plugin.
+     */
+    private function render_mails_settings( array $s ): void {
+        echo '<h2 style="margin-top:24px">' . esc_html__( 'E-mails aux candidats', PC_TEXT_DOMAIN ) . '</h2>';
+        echo '<p>' . esc_html__( 'Envoyés par le plugin, en texte brut, avec l\'expéditeur configuré dans Fluent SMTP. Les mots entre accolades sont remplacés à l\'envoi.', PC_TEXT_DOMAIN ) . '</p>';
+
+        $etat = PC_Mailer::get_instance()->etat_file();
+        if ( $etat ) {
+            $modeles = PC_Mailer::modeles();
+            echo '<div class="notice notice-info inline"><p><strong>' . esc_html__( 'Envois en cours :', PC_TEXT_DOMAIN ) . '</strong></p><ul style="margin-left:1.5em;list-style:disc">';
+            foreach ( $etat as $lot ) {
+                printf( '<li>%s : %d / %d</li>',
+                    esc_html( $modeles[ $lot['type'] ]['titre'] ?? $lot['type'] ), (int) $lot['envoyes'], (int) $lot['total']
+                );
+            }
+            echo '</ul></div>';
+        }
+
+        echo '<table class="form-table">';
+        foreach ( PC_Mailer::modeles() as $type => $m ) {
+            $k = 'mail_' . $type;
+            printf(
+                '<tr><th>%1$s</th><td>'
+                . '<label><input type="checkbox" name="pc_settings[%2$s_actif]" value="1" %3$s> %4$s</label>'
+                . '<p class="description">%5$s</p>'
+                . '<p><label for="%2$s_sujet">%6$s</label><br><input class="large-text" type="text" id="%2$s_sujet" name="pc_settings[%2$s_sujet]" value="%7$s"></p>'
+                . '<p><label for="%2$s_corps">%8$s</label><br><textarea class="large-text" rows="9" id="%2$s_corps" name="pc_settings[%2$s_corps]">%9$s</textarea></p>'
+                . '<p class="description">%10$s <code>%11$s</code></p>'
+                . '</td></tr>',
+                esc_html( $m['titre'] ),
+                esc_attr( $k ),
+                checked( PC_Mailer::est_actif( $type ), true, false ),
+                esc_html__( 'Envoyer cet e-mail', PC_TEXT_DOMAIN ),
+                esc_html( $m['quand'] ),
+                esc_html__( 'Sujet', PC_TEXT_DOMAIN ),
+                esc_attr( PC_Mailer::texte( $type, 'sujet' ) ),
+                esc_html__( 'Texte', PC_TEXT_DOMAIN ),
+                esc_textarea( PC_Mailer::texte( $type, 'corps' ) ),
+                esc_html__( 'Variables :', PC_TEXT_DOMAIN ),
+                esc_html( $m['variables'] )
+            );
+        }
+        echo '</table>';
+    }
+
     public function save_settings(): void {
         if ( ! isset( $_POST['pc_settings_nonce'] ) ) return;
         if ( ! wp_verify_nonce( $_POST['pc_settings_nonce'], 'pc_save_settings' ) ) return;
@@ -319,6 +368,21 @@ class PC_Admin {
         foreach ( self::FLUENT_SETTINGS as $fk ) {
             if ( array_key_exists( $fk, $data ) ) {
                 $clean[ $fk ] = is_scalar( $data[ $fk ] ) ? absint( $data[ $fk ] ) : 0;
+            }
+        }
+        // E-mails aux candidats : case à cocher + sujet/texte ; texte identique au défaut → '' (suit le défaut)
+        foreach ( PC_Mailer::modeles() as $type => $m ) {
+            $k = 'mail_' . $type;
+            $clean[ $k . '_actif' ] = ! empty( $data[ $k . '_actif' ] );
+            foreach ( [ 'sujet', 'corps' ] as $partie ) {
+                if ( ! isset( $data[ $k . '_' . $partie ] ) || ! is_scalar( $data[ $k . '_' . $partie ] ) ) {
+                    unset( $clean[ $k . '_' . $partie ] );
+                    continue;
+                }
+                $brut   = wp_unslash( (string) $data[ $k . '_' . $partie ] );
+                $valeur = $partie === 'corps' ? sanitize_textarea_field( $brut ) : sanitize_text_field( $brut );
+                $valeur = str_replace( "\r\n", "\n", $valeur );
+                $clean[ $k . '_' . $partie ] = trim( $valeur ) === trim( str_replace( "\r\n", "\n", $m[ $partie ] ) ) ? '' : $valeur;
             }
         }
         // Phase 2 : bornes des nouveaux réglages

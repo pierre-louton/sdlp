@@ -46,6 +46,17 @@ class PC_Settings {
         'fluent_list_prochain'      => 0,          // candidats ayant coché « prévenu(e) du prochain concours »
         'fluent_tag_paye'           => 0,
 
+        // E-mails aux candidats (PC_Mailer) : sujet/corps vides = texte par défaut
+        'mail_paiement_confirme_actif' => true,
+        'mail_paiement_confirme_sujet' => '',
+        'mail_paiement_confirme_corps' => '',
+        'mail_relance_paiement_actif'  => true,
+        'mail_relance_paiement_sujet'  => '',
+        'mail_relance_paiement_corps'  => '',
+        'mail_resultats_actif'         => true,
+        'mail_resultats_sujet'         => '',
+        'mail_resultats_corps'         => '',
+
         // Catalogue
         'catalogue_titre'           => '',
         'catalogue_sous_titre'      => '',

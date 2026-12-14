@@ -39,7 +39,9 @@ et composition du catalogue d'exposition. Dimensionné pour **7 000 à 10 000 ca
   fuseau serveur dev/prod).
 - **Conformité RGPD** : mention d'information dans le profil + opt-in « être prévenu du prochain
   concours ».
-- **Intégrations** : Fluent CRM (emails transactionnels et automations), Fluent Forms,
+- **E-mails aux candidats** envoyés par le plugin (paiement reçu, relances J-10 / J-5, résultats
+  du jury à la clôture), textes modifiables dans les réglages, envoi par lots via le cron.
+- **Intégrations** : Fluent CRM (contacts, listes, tags), Fluent Forms,
   Elementor Free.
 
 ## Cycle de vie d'une photo
@@ -104,9 +106,12 @@ Réglages dans **Concours Photo → Paramètres** (`pc_settings`) :
   (événement `checkout.session.completed`).
 - **Relances** : offsets J-10 / J-5 avant la clôture du dépôt.
 - **Fluent CRM** : listes « Candidats », « Retenus », « Prochain concours » et tag « Payé »
-  (section Fluent CRM) ; automations `pc_paiement_confirme`, `pc_relance_paiement` à créer
-  côté Fluent CRM pour l'envoi réel des emails. Les candidats sont créés en « transactional »
-  (pas de campagnes) sauf s'ils cochent « prévenu(e) du prochain concours » dans leur profil.
+  (section Fluent CRM). Les candidats sont créés en « transactional » (pas de campagnes) sauf
+  s'ils cochent « prévenu(e) du prochain concours » dans leur profil.
+- **E-mails aux candidats** : activation, sujet et texte des e-mails « Paiement reçu »,
+  « Relance des photos non réglées » et « Résultats du jury » (variables `{prenom}`, etc.).
+  Fluent CRM Free n'ayant aucun déclencheur pour les événements du plugin, ces e-mails ne
+  passent pas par ses automations.
 
 ## Pages et shortcodes
 
@@ -180,8 +185,8 @@ Les specs et plans d'implémentation sont archivés sous `docs/superpowers/`.
 4. Créer les automations Fluent CRM.
 5. Dérouler le guide `docs/superpowers/validation-2.1.0.md` (Stripe live, fuseau horaire,
    Fluent CRM).
-6. Mise en prod de décembre 2026 (PR #8 à #10 et #12 : e-mail vérifié, page d'inscription,
-   consentement Fluent CRM) :
+6. Mise en prod de décembre 2026 (PR #8 à #10, #12 et #13 : e-mail vérifié, page d'inscription,
+   consentement Fluent CRM, e-mails aux candidats) :
    suivre la checklist `docs/deploiement-prod-2026-12.md`.
 
 ## Licence

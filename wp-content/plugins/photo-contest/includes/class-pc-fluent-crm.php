@@ -311,10 +311,17 @@ class PC_Fluent_CRM {
      * Relance de paiement (J-10 / J-5 avant clôture des dépôts) : déclenche l'automation
      * Fluent CRM `pc_relance_paiement` avec le détail du caddy. Dégradation gracieuse si absent.
      *
-     * @param int   $user_id
-     * @param array $data  Clés : nb_non_payees, montant_du_cts, date_cloture, profil_url, rang
+     * fire_automation() émet lui-même do_action( 'pc_relance_paiement', $contact, … ) pour les
+     * automations Fluent CRM : ce gestionnaire reçoit donc aussi cet écho (contact au lieu d'un
+     * user_id), qu'il doit ignorer sous peine de TypeError / récursion.
+     *
+     * @param int|mixed $user_id
+     * @param array     $data  Clés : nb_non_payees, montant_du_cts, date_cloture, profil_url, rang
      */
-    public function on_relance_paiement( int $user_id, array $data ): void {
+    public function on_relance_paiement( mixed $user_id, mixed $data = [] ): void {
+        if ( ! is_int( $user_id ) || ! is_array( $data ) ) {
+            return; // écho de fire_automation()
+        }
         $this->fire_automation( $user_id, 'pc_relance_paiement', [
             'nb_non_payees' => (int) ( $data['nb_non_payees'] ?? 0 ),
             'montant'       => number_format( (int) ( $data['montant_du_cts'] ?? 0 ) / 100, 2, ',', ' ' ) . ' €',

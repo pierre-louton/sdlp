@@ -118,11 +118,15 @@ Déclenchements automatiques par `PC_Fluent_CRM` :
 |-----------|-------------------|
 | Compte créé + email vérifié | Ajout à la liste "Candidats" |
 | Profil enregistré | Mise à jour des champs contact + liste "Prochain concours" selon la case `opt_in_prochain` |
-| Photo retenue | Ajout à la liste "Retenus" + email annonce |
-| Photo refusée | Trigger automation `pc_photo_refusee` |
-| Paiement demandé | Trigger automation `pc_participation_demandee` (avec lien Stripe personnalisé) |
-| Paiement reçu | Ajout du tag "Payé" + email confirmation |
-| Photo au catalogue | Trigger automation `pc_photo_au_catalogue` |
+| Photo retenue | Ajout à la liste "Retenus" (+ événement `pc_photo_retenue`) |
+| Photo refusée | Événement `pc_photo_refusee` |
+| Paiement reçu | Ajout du tag "Payé" (+ événement `pc_paiement_confirme`) |
+| Photo au catalogue | Événement `pc_photo_au_catalogue` |
+| Relance J-10 / J-5 | Événement `pc_relance_paiement` (émis par la file de `PC_Mailer`) |
+
+⚠️ Les « événements » (`fire_automation()`) ne déclenchent **rien** avec Fluent CRM Free 3.x : aucun déclencheur ne les écoute (« Custom Action Hook », « Tag Applied »… sont réservés à Pro, et aucune automation n'existe en base). Les e-mails aux candidats sont envoyés par `PC_Mailer` (section suivante). Si Fluent CRM Pro est installé un jour, ne pas recréer ces e-mails en automation : ils partiraient en double.
+
+⚠️ `fire_automation( …, 'pc_relance_paiement' )` émet `do_action( 'pc_relance_paiement', $contact, … )` : même nom que le hook écouté par `on_relance_paiement()`, qui doit donc ignorer cet écho (argument non entier).
 
 Les listes (`fluent_list_candidats`, `fluent_list_retenus`, `fluent_list_prochain`) et le tag (`fluent_tag_paye`) se choisissent dans `Photo Contest > Paramètres`, section « Fluent CRM ». Si Fluent CRM n'est pas actif, le plugin log et continue sans erreur (graceful degradation).
 
@@ -133,6 +137,20 @@ Les listes (`fluent_list_candidats`, `fluent_list_retenus`, `fluent_list_prochai
 - Décocher la case retire de la liste "Prochain concours" sans toucher au statut (choix validé : un contact `subscribed` a pu s'abonner ailleurs, ex. newsletter du club ; le retrait complet passe par le lien de désabonnement des e-mails). Les campagnes du concours ciblent donc la liste "Prochain concours", jamais "tous les abonnés" ni la liste "Candidats".
 - Toute erreur Fluent CRM est interceptée dans `sync_contact()` (log + `null`) : elle ne remonte jamais au webhook Stripe ni aux réponses AJAX.
 - **Ne jamais remettre `'status' => 'subscribed'` en dur** dans les données de contact.
+
+## E-mails aux candidats (`PC_Mailer`)
+
+Texte brut via `wp_mail()` (donc Fluent SMTP en prod, `pc-local-mail-catcher` en local). Sujet/texte modifiables dans `Photo Contest > Paramètres`, section « E-mails aux candidats » (vide = texte par défaut de `PC_Mailer::modeles()`), chaque e-mail désactivable (`mail_{type}_actif`).
+
+| Type | Quand | Envoi |
+|------|-------|-------|
+| `paiement_confirme` | Webhook Stripe `checkout.session.completed` (`on_token_checkout_completed`), une fois par panier — un rejeu ne renvoie rien | Direct |
+| `relance_paiement` | Cron `pc_relance_impayes_daily`, à J-`relance_offset_1` / J-`relance_offset_2` de `date_fermeture_depot` ; panier relu à l'envoi (un candidat qui a payé entre-temps n'est pas relancé) | File, lot `relance_{rang}_{Ymd}` |
+| `resultats` | `PC_Payments::execute_cloture()` : un e-mail par candidat ayant ≥1 photo **payée** ; liste ses photos retenues (`au_catalogue`) et non retenues ; candidats sans photo jugée ignorés | File, lot `resultats_{edition}` (un seul envoi par édition, même si la clôture est relancée) |
+
+**File d'envoi** : `planifier( lot_id, type, user_ids, commun )` fige la liste des destinataires (options `pc_mails_lot_ids_*`) ; le cron `pc_cron_envoi_mails` envoie au plus 100 e-mails ou 25 s par passage, puis se reprogramme 60 s plus tard. Le curseur `pc_mails_lot_pos_*` est avancé **avant** chaque envoi : un passage coupé ne renvoie jamais (au pire un e-mail perdu, journalisé). Lots en cours : `pc_mails_lots` (autoload, affichés dans les réglages) ; lots terminés : `pc_mails_lots_faits`. Sans cron WordPress fonctionnel, rien ne part.
+
+Les e-mails n'échouent jamais bruyamment : erreur ou refus de `wp_mail()` → `error_log( 'PC_Mailer: …' )`.
 
 ## Sécurité par rôle
 

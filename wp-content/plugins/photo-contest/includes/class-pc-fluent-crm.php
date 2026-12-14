@@ -51,7 +51,7 @@ class PC_Fluent_CRM {
     /**
      * Vérifie que Fluent CRM est installé et actif.
      */
-    private function is_fluent_active(): bool {
+    public function is_fluent_active(): bool {
         return defined( 'FLUENTCRM' ) && function_exists( 'FluentCrmApi' );
     }
 
@@ -61,6 +61,18 @@ class PC_Fluent_CRM {
 
     /**
      * Crée ou met à jour un contact Fluent CRM depuis un user WordPress.
+     *
+     * Consentement marketing (RGPD) : seule la case « Je souhaite être prévenu(e) du
+     * prochain concours » du profil (opt_in_prochain) vaut consentement.
+     *  - Nouveau contact (ou contact « pending ») : « transactional » sans la case
+     *    (e-mails du concours et automations seulement, aucune campagne), « subscribed » avec.
+     *  - Contact existant : son statut est conservé (abonnement obtenu par le club,
+     *    désabonnement…), sauf case cochée → « subscribed ». Fluent CRM refuse de lui-même
+     *    de réabonner un contact désabonné, rejeté ou plaignant.
+     * La liste « Prochain concours » (fluent_list_prochain) suit la case dans les deux sens.
+     * Choix validé : décocher la case retire de cette liste mais ne rétrograde pas un contact
+     * « subscribed » (il a pu s'abonner ailleurs, ex. newsletter du club) ; le retrait complet
+     * passe par le lien de désabonnement des e-mails Fluent CRM.
      */
     public function sync_contact( int $user_id, array $extra_data = [] ): ?object {
         if ( ! $this->is_fluent_active() ) {
@@ -74,6 +86,21 @@ class PC_Fluent_CRM {
             return null;
         }
 
+        // Une erreur Fluent CRM ne doit jamais remonter aux appelants (webhook Stripe, relances, AJAX profil).
+        try {
+            return $this->sync_contact_fluent( $user, $profile, $extra_data );
+        } catch ( \Throwable $e ) {
+            error_log( 'PC_Fluent_CRM::sync_contact error (user ' . $user_id . '): ' . $e->getMessage() );
+            return null;
+        }
+    }
+
+    /** Corps de sync_contact(), voir sa documentation. */
+    private function sync_contact_fluent( WP_User $user, ?array $profile, array $extra_data ): ?object {
+        $opt_in     = ! empty( $profile['opt_in_prochain'] );
+        $contactApi = FluentCrmApi( 'contacts' );
+        $existant   = $contactApi->getContact( $user->user_email );
+
         $contact_data = array_merge( [
             'email'      => $user->user_email,
             'first_name' => $profile['prenom'] ?? $user->first_name,
@@ -82,11 +109,42 @@ class PC_Fluent_CRM {
             'address_line_1' => $profile['adresse_rue'] ?? '',
             'city'           => $profile['ville'] ?? '',
             'country'        => $profile['pays'] ?? '',
-            'status'         => 'subscribed',
         ], $extra_data );
 
-        $contactApi = FluentCrmApi( 'contacts' );
-        return $contactApi->createOrUpdate( $contact_data );
+        if ( ! $existant ) {
+            $contact_data['source'] = 'photo-contest';
+        }
+        if ( $opt_in ) {
+            $contact_data['status'] = 'subscribed';
+        } elseif ( ! $existant || $existant->status === 'pending' ) {
+            $contact_data['status'] = 'transactional';
+        }
+
+        $contact = $contactApi->createOrUpdate( $contact_data );
+        if ( ! $contact ) {
+            return null;
+        }
+
+        if ( $profile !== null ) {
+            $this->sync_liste_prochain( $contact, $opt_in );
+        }
+        return $contact;
+    }
+
+    /**
+     * Aligne l'appartenance à la liste « Prochain concours » sur la case du profil.
+     * Sans liste configurée : rien. Attacher/détacher sont sans effet si rien ne change.
+     */
+    private function sync_liste_prochain( object $contact, bool $opt_in ): void {
+        $list_id = (int) PC_Settings::get( 'fluent_list_prochain', 0 );
+        if ( ! $list_id ) {
+            return;
+        }
+        if ( $opt_in ) {
+            $contact->attachLists( [ $list_id ] );
+        } else {
+            $contact->detachLists( [ $list_id ] );
+        }
     }
 
     /**
@@ -290,11 +348,11 @@ class PC_Fluent_CRM {
             return [];
         }
 
-        $lists = FluentCrmApi( 'lists' )->all();
-        return array_map( fn( $l ) => [
-            'id'    => $l->id,
-            'label' => $l->title,
-        ], $lists );
+        $lists = [];
+        foreach ( FluentCrmApi( 'lists' )->all() as $l ) { // Collection Fluent CRM, pas un tableau
+            $lists[] = [ 'id' => (int) $l->id, 'label' => $l->title ];
+        }
+        return $lists;
     }
 
     /**
@@ -305,10 +363,10 @@ class PC_Fluent_CRM {
             return [];
         }
 
-        $tags = FluentCrmApi( 'tags' )->all();
-        return array_map( fn( $t ) => [
-            'id'    => $t->id,
-            'label' => $t->title,
-        ], $tags );
+        $tags = [];
+        foreach ( FluentCrmApi( 'tags' )->all() as $t ) { // Collection Fluent CRM, pas un tableau
+            $tags[] = [ 'id' => (int) $t->id, 'label' => $t->title ];
+        }
+        return $tags;
     }
 }

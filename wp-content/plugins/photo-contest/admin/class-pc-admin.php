@@ -1,5 +1,8 @@
 <?php defined( 'ABSPATH' ) || exit;
 class PC_Admin {
+    /** Réglages Fluent CRM : listes et tag, par ID (0 = non configuré). */
+    private const FLUENT_SETTINGS = [ 'fluent_list_candidats', 'fluent_list_retenus', 'fluent_list_prochain', 'fluent_tag_paye' ];
+
     private static ?self $instance = null;
     public static function get_instance(): self { self::$instance ??= new self(); return self::$instance; }
     private function __construct() {
@@ -176,7 +179,7 @@ class PC_Admin {
                 </td>
             </tr>
         </table>
-        ?>
+        <?php $this->render_fluent_crm_settings( $s ); ?>
         <h2 style="margin-top:24px"><?php esc_html_e( 'Données personnelles (RGPD)', PC_TEXT_DOMAIN ); ?></h2>
         <table class="form-table">
             <tr>
@@ -244,6 +247,59 @@ class PC_Admin {
         echo '</tbody></table></div>';
     }
 
+    /**
+     * Section « Fluent CRM » : sélecteurs de listes et de tag.
+     * Sans Fluent CRM actif, aucun champ n'est envoyé : les valeurs enregistrées sont conservées.
+     */
+    private function render_fluent_crm_settings( array $s ): void {
+        echo '<h2 style="margin-top:24px">' . esc_html__( 'Fluent CRM', PC_TEXT_DOMAIN ) . '</h2>';
+
+        $crm = PC_Fluent_CRM::get_instance();
+        if ( ! $crm->is_fluent_active() ) {
+            echo '<p>' . esc_html__( 'Fluent CRM n\'est pas actif : les listes ne peuvent pas être choisies.', PC_TEXT_DOMAIN ) . '</p>';
+            return;
+        }
+
+        $lists  = $crm->get_all_lists();
+        $champs = [
+            'fluent_list_candidats' => [
+                __( 'Liste « Candidats »', PC_TEXT_DOMAIN ),
+                __( 'Chaque candidat y est ajouté quand il confirme son email. Liste de suivi du concours : ne pas l\'utiliser pour des campagnes, les candidats n\'y ont pas tous consenti.', PC_TEXT_DOMAIN ),
+                $lists,
+            ],
+            'fluent_list_retenus'   => [
+                __( 'Liste « Retenus »', PC_TEXT_DOMAIN ),
+                __( 'Candidats ayant au moins une photo retenue par le jury.', PC_TEXT_DOMAIN ),
+                $lists,
+            ],
+            'fluent_list_prochain'  => [
+                __( 'Liste « Prochain concours »', PC_TEXT_DOMAIN ),
+                __( 'Candidats ayant coché « Je souhaite être prévenu(e) du prochain concours » dans leur profil ; retirés s\'ils la décochent. C\'est la liste à cibler pour annoncer la prochaine édition.', PC_TEXT_DOMAIN ),
+                $lists,
+            ],
+            'fluent_tag_paye'       => [
+                __( 'Tag « Payé »', PC_TEXT_DOMAIN ),
+                __( 'Posé quand le paiement des photos retenues est reçu.', PC_TEXT_DOMAIN ),
+                $crm->get_all_tags(),
+            ],
+        ];
+
+        echo '<table class="form-table">';
+        foreach ( $champs as $key => [ $label, $desc, $options ] ) {
+            $val = (int) ( $s[ $key ] ?? 0 );
+            printf( '<tr><th><label for="%1$s">%2$s</label></th><td><select id="%1$s" name="pc_settings[%1$s]"><option value="0">%3$s</option>',
+                esc_attr( $key ), esc_html( $label ), esc_html__( '— Aucune —', PC_TEXT_DOMAIN )
+            );
+            foreach ( $options as $opt ) {
+                printf( '<option value="%d" %s>%s</option>',
+                    (int) $opt['id'], selected( $val, (int) $opt['id'], false ), esc_html( $opt['label'] . ' (#' . $opt['id'] . ')' )
+                );
+            }
+            printf( '</select><p class="description">%s</p></td></tr>', esc_html( $desc ) );
+        }
+        echo '</table>';
+    }
+
     public function save_settings(): void {
         if ( ! isset( $_POST['pc_settings_nonce'] ) ) return;
         if ( ! wp_verify_nonce( $_POST['pc_settings_nonce'], 'pc_save_settings' ) ) return;
@@ -258,6 +314,12 @@ class PC_Admin {
         // Checkboxes non cochées
         foreach ( [ 'depot_actif', 'jury_actif', 'catalogue_actif' ] as $cb ) {
             $clean[ $cb ] = ! empty( $clean[ $cb ] );
+        }
+        // Fluent CRM : IDs entiers, seulement s'ils ont été envoyés (Fluent CRM inactif → conservés)
+        foreach ( self::FLUENT_SETTINGS as $fk ) {
+            if ( array_key_exists( $fk, $data ) ) {
+                $clean[ $fk ] = is_scalar( $data[ $fk ] ) ? absint( $data[ $fk ] ) : 0;
+            }
         }
         // Phase 2 : bornes des nouveaux réglages
         $clean['relance_offset_1']             = max( 0, min( 60, (int) ( $data['relance_offset_1'] ?? 10 ) ) );

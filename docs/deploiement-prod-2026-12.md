@@ -1,10 +1,11 @@
 # Checklist de déploiement en production — décembre 2026
 
-Mise en production des PR fusionnées dans `main` le 14 décembre 2026 (commit `6cf5371` ou plus récent) sur O2Switch :
+Mise en production des PR suivantes, fusionnées dans `main` en décembre 2026, sur O2Switch :
 
 - [#8](https://github.com/pierre-louton/sdlp/pull/8) — Inscription : e-mail vérifié obligatoire, synchro Fluent CRM à la vérification
 - [#9](https://github.com/pierre-louton/sdlp/pull/9) — Interception des e-mails en environnement local
 - [#10](https://github.com/pierre-louton/sdlp/pull/10) — Page `/inscription-photographe/` branchée sur `[photo_contest_inscription]`
+- [#12](https://github.com/pierre-louton/sdlp/pull/12) — Fluent CRM : consentement marketing (contacts « transactional » sauf case cochée, liste « Prochain concours »), réglages Fluent CRM dans wp-admin
 
 > **À faire en premier, même sans déployer :** supprimer en prod les soumissions du formulaire Fluent Forms « Inscription photographe ». Elles contiennent des mots de passe en clair (phase 2).
 
@@ -20,6 +21,8 @@ P="wp_"                            # préfixe des tables, donné par : wp db pre
 FORM=4                             # ID du formulaire Fluent Forms « Inscription photographe » (4 en local)
 PAGE=77                            # ID de la page inscription-photographe (77 en local)
 MAIL="adresse-de-test@exemple.fr"  # boîte de test que tu consultes : la prod envoie de vrais e-mails
+LC=0                               # ID de la liste Fluent CRM « Candidats » (à compléter en phase 3)
+LR=0                               # ID de la liste Fluent CRM « Retenus » (à compléter en phase 3)
 ```
 
 ## 1. Préparer et sauvegarder
@@ -84,7 +87,15 @@ Indépendant du déploiement : à faire tout de suite.
   wp db query "UPDATE ${P}pc_profiles SET email_verifie = 1 WHERE email_verifie = 0"
   wp db query "INSERT INTO ${P}pc_profiles (user_id, email_verifie) SELECT u.ID, 1 FROM ${P}users u JOIN ${P}usermeta m ON m.user_id = u.ID AND m.meta_key = '${P}capabilities' AND m.meta_value LIKE '%pc_candidat%' LEFT JOIN ${P}pc_profiles p ON p.user_id = u.ID WHERE p.user_id IS NULL"
   ```
-- [ ] **Repérer (ou créer) la liste Fluent CRM « Candidats »** et noter son ID.
+- [ ] **Repérer ou créer les listes Fluent CRM « Candidats », « Retenus » et « Prochain concours »**, et reporter les ID des deux premières dans `LC` et `LR`. « Prochain concours » ne contiendra que les candidats qui ont coché la case du profil : c'est la seule liste à cibler pour annoncer la prochaine édition.
+  ```bash
+  wp db query "SELECT id, title FROM ${P}fc_lists ORDER BY id"
+  ```
+- [ ] **Compter les contacts de candidats abonnés sans consentement.** Avant la PR #12, chaque candidat devenait contact « subscribed » (destinataire des campagnes) sans avoir coché la case. Sont comptés seulement : les contacts de candidats en « subscribed », sans la case cochée, hors import CSV du club, et rattachés à aucune liste du club. Ceux-là seront corrigés en phase 5.
+  ```bash
+  [ "${LC:-0}" -gt 0 ] && [ "${LR:-0}" -gt 0 ] && echo "LC=$LC LR=$LR" || echo "STOP : renseigner LC et LR (étape précédente)"
+  wp db query "SELECT COUNT(*) AS a_corriger FROM ${P}fc_subscribers s JOIN ${P}users u ON u.user_email = s.email JOIN ${P}usermeta m ON m.user_id = u.ID AND m.meta_key = '${P}capabilities' AND m.meta_value LIKE '%pc_candidat%' LEFT JOIN ${P}pc_profiles pr ON pr.user_id = u.ID WHERE s.status = 'subscribed' AND COALESCE(pr.opt_in_prochain, 0) = 0 AND COALESCE(s.source, '') <> 'csv' AND NOT EXISTS (SELECT 1 FROM ${P}fc_subscriber_pivot pv WHERE pv.subscriber_id = s.id AND pv.object_type LIKE '%Lists' AND pv.object_id NOT IN ($LC, $LR))"
+  ```
 
 ## 4. Déployer le code
 
@@ -92,7 +103,8 @@ Pas de migration de base : `PC_VERSION` reste `2.1.0`.
 
 - [ ] **Mettre en ligne le dossier du plugin `photo-contest`** *(bloquant)*, avec la méthode habituelle (SFTP ou git). **Ne pas supprimer `vendor/`** sur le serveur : il n'est pas versionné et les dépendances Composer n'ont pas changé. Fichiers modifiés :
   - `photo-contest.php`
-  - `includes/class-pc-registration.php`, `class-pc-profile.php`, `class-pc-fluent-crm.php`, `class-pc-photos.php`, `class-pc-shortcodes.php`
+  - `admin/class-pc-admin.php`
+  - `includes/class-pc-registration.php`, `class-pc-profile.php`, `class-pc-fluent-crm.php`, `class-pc-photos.php`, `class-pc-shortcodes.php`, `class-pc-settings.php`
   - `templates/profile.php`, `templates/inscription.php`
   - `public/js/pc-profile.js`
 - [ ] **Mettre en ligne le mu-plugin `pc-local-mail-catcher.php`.** Inactif en prod ; il garde la prod alignée sur le dépôt. **Seulement si l'environnement « production » est confirmé (phase 3).** Les deux mu-plugins doivent être listés.
@@ -107,9 +119,29 @@ Pas de migration de base : `PC_VERSION` reste `2.1.0`.
 
 ## 5. Configurer
 
-- [ ] **Renseigner la liste « Candidats » dans les paramètres du plugin.** wp-admin → Photo Contest → Paramètres → liste Fluent CRM des candidats. Contrôle : la commande affiche l'ID de la liste.
+- [ ] **Choisir les listes et le tag dans les paramètres du plugin.** wp-admin → Photo Contest → Paramètres → section « Fluent CRM » : listes « Candidats », « Retenus », « Prochain concours » et tag « Payé ». Contrôle : la commande affiche les quatre ID (0 = non configuré).
   ```bash
-  wp eval 'echo PC_Settings::get( "fluent_list_candidats" ), PHP_EOL;'
+  wp eval 'foreach ( [ "fluent_list_candidats", "fluent_list_retenus", "fluent_list_prochain", "fluent_tag_paye" ] as $k ) echo $k, " = ", PC_Settings::get( $k ), PHP_EOL;'
+  ```
+- [ ] **Corriger les contacts abonnés sans consentement** (comptés en phase 3), en trois temps. Ils passent en « transactional » : ils reçoivent toujours les e-mails du concours et les automations, mais plus les campagnes.
+  - **Quand ?** Aucune campagne Fluent CRM ne doit être en cours d'envoi (Campagnes → statut « Working »).
+  - **Limite :** c'est un UPDATE SQL direct : il ne déclenche pas les hooks de Fluent CRM et n'apparaît pas dans l'historique des contacts.
+
+  **a. Enregistrer les ID à corriger** (pour le retour arrière de la phase 7) et comparer avec le compte de la phase 3. Le nombre peut avoir un peu augmenté : l'ancien code tournait encore entre-temps. Si `LC`/`LR` ont été perdus (nouvelle session SSH), les redéfinir d'abord.
+  ```bash
+  [ "${LC:-0}" -gt 0 ] && [ "${LR:-0}" -gt 0 ] && echo "LC=$LC LR=$LR" || echo "STOP : renseigner LC et LR"
+  W="FROM ${P}fc_subscribers s JOIN ${P}users u ON u.user_email = s.email JOIN ${P}usermeta m ON m.user_id = u.ID AND m.meta_key = '${P}capabilities' AND m.meta_value LIKE '%pc_candidat%' LEFT JOIN ${P}pc_profiles pr ON pr.user_id = u.ID WHERE s.status = 'subscribed' AND COALESCE(pr.opt_in_prochain, 0) = 0 AND COALESCE(s.source, '') <> 'csv' AND NOT EXISTS (SELECT 1 FROM ${P}fc_subscriber_pivot pv WHERE pv.subscriber_id = s.id AND pv.object_type LIKE '%Lists' AND pv.object_id NOT IN ($LC, $LR))"
+  IDS=~/sauvegardes/contacts-crm-corriges-$(date +%Y%m%d-%H%M).txt
+  [ "${LC:-0}" -gt 0 ] && [ "${LR:-0}" -gt 0 ] && wp db query "SELECT s.id $W" --skip-column-names | grep -E "^[0-9]+$" > "$IDS"
+  wc -l < "$IDS"    # à comparer avec le compte de la phase 3
+  ```
+  **b. Seulement si le nombre est cohérent**, passer ces contacts en « transactional » :
+  ```bash
+  [ -s "$IDS" ] && wp db query "UPDATE ${P}fc_subscribers SET status = 'transactional' WHERE status = 'subscribed' AND id IN ($(paste -sd, "$IDS"))"
+  ```
+  **c. Resynchroniser les candidats qui ont coché la case** : ils passent en « subscribed » et rejoignent la liste « Prochain concours ». Attendu : `0 erreur(s)`.
+  ```bash
+  wp eval 'global $wpdb; $ok = 0; $ko = 0; foreach ( $wpdb->get_col( "SELECT user_id FROM " . PC_Database::table( PC_Database::TABLE_PROFILES ) . " WHERE opt_in_prochain = 1" ) as $id ) { try { PC_Fluent_CRM::get_instance()->sync_contact( (int) $id ) ? $ok++ : $ko++; } catch ( \Throwable $e ) { $ko++; echo $id, " : ", $e->getMessage(), PHP_EOL; } } echo $ok, " synchronisé(s), ", $ko, " erreur(s)", PHP_EOL;'
   ```
 - [ ] **Remplacer le formulaire de la page d'inscription par le shortcode** *(bloquant)*. Ouvrir la page dans Elementor, supprimer le widget Fluent Forms, ajouter un widget **Shortcode** contenant `[photo_contest_inscription]`, mettre à jour.
   ```bash
@@ -141,6 +173,10 @@ Avec une vraie boîte e-mail : en prod, les e-mails partent pour de bon. Navigat
   ```bash
   wp cron event list --hook=pc_cron_email_verifie --fields=hook,args,next_run_relative
   ```
+- [ ] **Vérifier le consentement dans Fluent CRM.** Le contact de test est en « Transactional ». Cocher « Je souhaite être prévenu(e) du prochain concours » dans le profil et enregistrer : il passe en « Subscribed » et apparaît dans la liste « Prochain concours ». La décocher : il quitte la liste.
+  ```bash
+  wp db query "SELECT s.status, (SELECT GROUP_CONCAT(pv.object_id) FROM ${P}fc_subscriber_pivot pv WHERE pv.subscriber_id = s.id AND pv.object_type LIKE '%Lists') AS listes FROM ${P}fc_subscribers s WHERE s.email = '$MAIL'"
+  ```
 - [ ] **Compléter le profil, accepter le règlement, ouvrir l'espace candidat** : il s'ouvre sans redirection vers le profil.
 - [ ] **Connecté : rouvrir `/inscription-photographe/`** : redirection immédiate vers le profil.
 - [ ] **Se connecter en admin puis en juré** : aucun des deux n'est bloqué par la vérification d'e-mail.
@@ -166,6 +202,11 @@ Avec une vraie boîte e-mail : en prod, les e-mails partent pour de bon. Navigat
 - [ ] **Rétablir l'ancienne page d'inscription et retirer l'option** : Elementor → Historique → Révisions → version précédente de la page.
   ```bash
   wp option delete pc_page_inscription
+  ```
+- [ ] **Rétablir le statut des contacts corrigés** (seulement si la correction de la phase 5 pose problème) : ils repassent en « subscribed ».
+  ```bash
+  IDS=$(ls -t ~/sauvegardes/contacts-crm-corriges-*.txt | head -1)
+  [ -s "$IDS" ] && wp db query "UPDATE ${P}fc_subscribers SET status = 'subscribed' WHERE status = 'transactional' AND id IN ($(paste -sd, "$IDS"))"
   ```
 - [ ] **Base de données : seulement en dernier recours.** Le déploiement ne modifie pas le schéma. Restaurer le dump ferait perdre les inscriptions, dépôts et paiements arrivés depuis.
 

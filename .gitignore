@@ -1,3 +1,24 @@
+# Le dépôt ne versionne que le code propre au projet :
+#   wp-content/plugins/photo-contest/, wp-content/mu-plugins/,
+#   docs/, .claude/, CLAUDE.md, README.md
+# Tout le reste (cœur WordPress, plugins tiers, thèmes) s'installe à part.
+
+# WordPress core (racine)
+/wp-admin/
+/wp-includes/
+/index.php
+/license.txt
+/readme.html
+/wp-*.php
+/xmlrpc.php
+
+# wp-content : seuls photo-contest et les mu-plugins sont versionnés
+/wp-content/*
+!/wp-content/plugins/
+!/wp-content/mu-plugins/
+/wp-content/plugins/*
+!/wp-content/plugins/photo-contest/
+
 # WordPress runtime
 wp-content/uploads/
 wp-content/cache/
@@ -7,8 +28,14 @@ wp-content/wflogs/
 
 # Local config
 wp-config.php
+wp-config-*.php
 .htaccess
 wp-content/plugins/photo-contest/vendor/
+
+# Dumps et exports de base : données personnelles des candidats, clés Stripe
+*.sql
+*.sql.gz
+verif.txt
 
 # Plugin temp scripts (utilities)
 _pc_*.php

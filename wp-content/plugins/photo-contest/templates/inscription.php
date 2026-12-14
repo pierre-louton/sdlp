@@ -2,11 +2,12 @@
 /**
  * Template : Inscription publique au concours SDLP
  * Shortcode : [photo_contest_inscription]
- * Variables : $logo_url, $nom_concours, $reglement_url, $reglement_texte,
- *             $connexion_url, $nonce_inscription
+ * Variables : $logo_url, $nom_concours, $connexion_url, $nonce_inscription
+ *
+ * Le règlement n'est pas accepté ici : il l'est une seule fois, à l'étape profil
+ * (PC_Profile::accept_reglement()), après la vérification de l'email.
  */
 defined( 'ABSPATH' ) || exit;
-$has_pdf = ! empty( $reglement_url );
 ?>
 <div class="pc-login-wrap pc-inscription-wrap">
   <div class="pcl-card" style="max-width:480px;">
@@ -40,7 +41,7 @@ $has_pdf = ! empty( $reglement_url );
           </label>
           <input class="pcl-field__input" type="email" id="pci-email"
                  name="email" autocomplete="email" required
-                 placeholder="votre@email.com">
+                 placeholder="<?php esc_attr_e( 'votre@email.com', PC_TEXT_DOMAIN ); ?>">
         </div>
 
         <!-- Mot de passe -->
@@ -61,57 +62,13 @@ $has_pdf = ! empty( $reglement_url );
                  name="password2" autocomplete="new-password" required>
         </div>
 
-        <!-- ── Règlement ─────────────────────────────────────────────── -->
-        <div class="pci-reglement-bloc">
-          <p class="pci-reglement-titre">
-            <?php esc_html_e( 'Règlement du concours', PC_TEXT_DOMAIN ); ?>
-          </p>
-
-          <?php if ( $has_pdf ) : ?>
-            <!-- PDF obligatoire à télécharger -->
-            <div class="pci-pdf-zone" id="pci-pdf-zone">
-              <div class="pci-pdf-icon">📄</div>
-              <div class="pci-pdf-info">
-                <span class="pci-pdf-name">
-                  <?php echo esc_html( basename( $reglement_url ) ); ?>
-                </span>
-                <span class="pci-pdf-hint">
-                  <?php esc_html_e( 'Téléchargez et lisez le règlement complet avant de continuer.', PC_TEXT_DOMAIN ); ?>
-                </span>
-              </div>
-              <a href="<?php echo esc_url( $reglement_url ); ?>"
-                 target="_blank" rel="noopener"
-                 class="pci-pdf-btn" id="pci-pdf-link">
-                <?php esc_html_e( 'Télécharger le PDF', PC_TEXT_DOMAIN ); ?>
-              </a>
-            </div>
-            <div id="pci-pdf-downloaded" class="pci-pdf-ok" style="display:none;">
-              ✓ <?php esc_html_e( 'Règlement téléchargé', PC_TEXT_DOMAIN ); ?>
-            </div>
-          <?php else : ?>
-            <!-- Texte règlement si pas de PDF -->
-            <div class="pci-reglement-texte">
-              <?php echo wp_kses_post( $reglement_texte ); ?>
-            </div>
-          <?php endif; ?>
-
-          <!-- Checkbox — désactivée jusqu'au téléchargement si PDF présent -->
-          <label class="pci-checkbox <?php echo $has_pdf ? 'pci-checkbox--locked' : ''; ?>"
-                 id="pci-checkbox-label">
-            <input type="checkbox" id="pci-reglement" name="reglement"
-                   <?php echo $has_pdf ? 'disabled' : ''; ?> required>
-            <span id="pci-checkbox-txt">
-              <?php if ( $has_pdf ) : ?>
-                <?php esc_html_e( 'Téléchargez d\'abord le règlement pour activer cette case', PC_TEXT_DOMAIN ); ?>
-              <?php else : ?>
-                <?php esc_html_e( 'J\'ai lu et j\'accepte le règlement du concours *', PC_TEXT_DOMAIN ); ?>
-              <?php endif; ?>
-            </span>
-          </label>
-        </div>
+        <!-- Étapes suivantes -->
+        <p class="pcl-mention pci-etapes">
+          <?php esc_html_e( 'Après la confirmation de votre email, vous compléterez votre profil et accepterez le règlement du concours avant de déposer vos photos.', PC_TEXT_DOMAIN ); ?>
+        </p>
 
         <!-- Bouton -->
-        <button class="pcl-submit" type="submit" id="pci-btn" disabled>
+        <button class="pcl-submit" type="submit" id="pci-btn">
           <?php esc_html_e( 'Créer mon compte', PC_TEXT_DOMAIN ); ?>
         </button>
 
@@ -159,158 +116,23 @@ $has_pdf = ! empty( $reglement_url );
 </div><!-- .pc-inscription-wrap -->
 
 <style>
-/* ── Règlement PDF ───────────────────────────────────────────────────── */
-.pci-reglement-bloc {
-  margin: 18px 0;
-  padding: 16px;
-  background: #0e0f10;
-  border: 1px solid #2a2b2e;
-  border-radius: 8px;
-}
-.pci-reglement-titre {
-  font-size: 11px;
-  font-family: 'DM Mono', monospace;
-  text-transform: uppercase;
-  letter-spacing: .08em;
-  color: #888480;
-  margin-bottom: 12px;
-}
-.pci-reglement-texte {
-  font-size: 13px;
-  color: #b0ada8;
-  line-height: 1.6;
-  max-height: 130px;
-  overflow-y: auto;
-  margin-bottom: 14px;
-}
-/* Zone PDF */
-.pci-pdf-zone {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: #1c1d1f;
-  border: 1px solid #2a2b2e;
-  border-radius: 8px;
-  padding: 12px 14px;
-  margin-bottom: 14px;
-}
-.pci-pdf-icon { font-size: 22px; flex-shrink: 0; }
-.pci-pdf-info {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-.pci-pdf-name {
-  font-size: 13px;
-  color: #e8e6e1;
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.pci-pdf-hint { font-size: 11px; color: #888480; }
-.pci-pdf-btn {
-  flex-shrink: 0;
-  background: #c49a3c;
-  color: #0e0f10;
-  border: none;
-  border-radius: 6px;
-  padding: 7px 14px;
-  font-size: 12px;
-  font-weight: 600;
-  font-family: 'DM Mono', monospace;
-  text-decoration: none;
-  cursor: pointer;
-  transition: opacity .2s;
-}
-.pci-pdf-btn:hover { opacity: .85; color: #0e0f10; }
-.pci-pdf-btn.downloaded {
-  background: #2a2b2e;
-  color: #4da876;
-  cursor: default;
-}
-.pci-pdf-ok {
-  font-size: 12px;
-  color: #4da876;
-  margin-bottom: 10px;
-  font-family: 'DM Mono', monospace;
-}
-/* Checkbox */
-.pci-checkbox {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  cursor: pointer;
-  font-size: 13px;
-  color: #e8e6e1;
-  line-height: 1.4;
-  margin-top: 4px;
-}
-.pci-checkbox--locked { opacity: .45; cursor: not-allowed; }
-.pci-checkbox input[type="checkbox"] {
-  margin-top: 2px;
-  flex-shrink: 0;
-  width: 15px; height: 15px;
-  accent-color: #c49a3c;
-}
-/* Bouton désactivé */
+.pci-etapes { margin: 4px 0 16px; text-align: left; }
 .pcl-submit:disabled { opacity: .4; cursor: not-allowed; }
 </style>
 
 <script>
 (function () {
-  var hasPdf       = <?php echo $has_pdf ? 'true' : 'false'; ?>;
-  var pdfDownloaded = false;
-
-  var form      = document.getElementById('pci-form');
-  var btn       = document.getElementById('pci-btn');
-  var check     = document.getElementById('pci-reglement');
-  var errDiv    = document.getElementById('pci-error');
-  var errMsg    = document.getElementById('pci-error-msg');
-  var pdfLink   = document.getElementById('pci-pdf-link');
-  var pdfOk     = document.getElementById('pci-pdf-downloaded');
-  var chkLabel  = document.getElementById('pci-checkbox-label');
-  var chkTxt    = document.getElementById('pci-checkbox-txt');
+  var form   = document.getElementById('pci-form');
+  var btn    = document.getElementById('pci-btn');
+  var errDiv = document.getElementById('pci-error');
+  var errMsg = document.getElementById('pci-error-msg');
+  var libelleBtn = '<?php echo esc_js( __( 'Créer mon compte', PC_TEXT_DOMAIN ) ); ?>';
 
   if (!form) return;
-
-  // ── Gestion du téléchargement PDF ──────────────────────────────────
-  if (hasPdf && pdfLink) {
-    pdfLink.addEventListener('click', function () {
-      // Délai pour laisser le navigateur initier le téléchargement
-      setTimeout(function () {
-        pdfDownloaded = true;
-        // Déverrouiller la checkbox
-        check.disabled = false;
-        chkLabel.classList.remove('pci-checkbox--locked');
-        chkTxt.textContent = '<?php echo esc_js( __( 'J\'ai téléchargé, lu et j\'accepte le règlement du concours *', PC_TEXT_DOMAIN ) ); ?>';
-        // Feedback visuel sur le bouton PDF
-        pdfLink.classList.add('downloaded');
-        pdfLink.textContent = '✓ <?php echo esc_js( __( 'Téléchargé', PC_TEXT_DOMAIN ) ); ?>';
-        if (pdfOk) pdfOk.style.display = 'block';
-      }, 1200);
-    });
-  }
-
-  // ── Activation du bouton submit ────────────────────────────────────
-  check.addEventListener('change', function () {
-    btn.disabled = !check.checked;
-  });
 
   // ── Soumission AJAX ────────────────────────────────────────────────
   form.addEventListener('submit', function (e) {
     e.preventDefault();
-
-    if (hasPdf && !pdfDownloaded) {
-      afficherErreur('<?php echo esc_js( __( 'Veuillez d\'abord télécharger le règlement.', PC_TEXT_DOMAIN ) ); ?>');
-      return;
-    }
-    if (!check.checked) {
-      afficherErreur('<?php echo esc_js( __( 'Vous devez accepter le règlement pour continuer.', PC_TEXT_DOMAIN ) ); ?>');
-      return;
-    }
 
     var pwd1 = document.getElementById('pci-pwd').value;
     var pwd2 = document.getElementById('pci-pwd2').value;
@@ -333,10 +155,10 @@ $has_pdf = ! empty( $reglement_url );
     fd.append('nonce', document.getElementById('pci-nonce').value);
 
     fetch('<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>', {
-      method: 'POST', body: fd,
+      method: 'POST', body: fd, credentials: 'same-origin',
     })
-    .then(function(r){ return r.json(); })
-    .then(function(res){
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
       if (res.success) {
         document.getElementById('pci-panel-form').style.display = 'none';
         document.getElementById('pci-panel-succes').style.display = 'block';
@@ -344,14 +166,14 @@ $has_pdf = ! empty( $reglement_url );
         afficherErreur(res.data && res.data.message
           ? res.data.message
           : '<?php echo esc_js( __( 'Une erreur est survenue.', PC_TEXT_DOMAIN ) ); ?>');
-        btn.disabled = !check.checked;
-        btn.textContent = '<?php echo esc_js( __( 'Créer mon compte', PC_TEXT_DOMAIN ) ); ?>';
+        btn.disabled = false;
+        btn.textContent = libelleBtn;
       }
     })
-    .catch(function(){
+    .catch(function () {
       afficherErreur('<?php echo esc_js( __( 'Erreur réseau. Veuillez réessayer.', PC_TEXT_DOMAIN ) ); ?>');
-      btn.disabled = !check.checked;
-      btn.textContent = '<?php echo esc_js( __( 'Créer mon compte', PC_TEXT_DOMAIN ) ); ?>';
+      btn.disabled = false;
+      btn.textContent = libelleBtn;
     });
   });
 

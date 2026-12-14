@@ -13,7 +13,8 @@ Ce skill décrit le fonctionnement attendu de chaque module. Il sert de référe
 ┌─────────────────────────────────────────────────────────────────┐
 │  1. INSCRIPTION (public)                                        │
 │     /inscription-photographe/ [photo_contest_inscription]       │
-│     → email + mot de passe + acceptation règlement              │
+│     → email + mot de passe (règlement accepté à l'étape 3)      │
+│     → option pc_page_inscription ; candidat connecté → profil   │
 │     → création compte WP avec rôle pc_candidat                  │
 │     → envoi email vérification                                  │
 └────────────────────────────┬────────────────────────────────────┘

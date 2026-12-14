@@ -291,37 +291,39 @@ class PC_Shortcodes {
      * Shortcode [photo_contest_inscription]
      *
      * Page publique d'inscription au concours :
-     *  - Étape 1 : Formulaire email + mot de passe + acceptation règlement
+     *  - Étape 1 : Formulaire email + mot de passe (le règlement s'accepte à l'étape profil)
      *  - Étape 2 : Message de confirmation (email envoyé)
      *
-     * Si l'utilisateur est déjà connecté en tant que candidat,
-     * redirige vers son profil. Si admin, affiche un aperçu.
+     * Un candidat déjà connecté est redirigé vers son profil par
+     * PC_Registration::preparer_page_inscription() (plugins_loaded 20 : une redirection
+     * depuis le rendu du shortcode échouerait, les headers sont déjà envoyés).
      */
     public function render_inscription( array $atts = [] ): string {
 
-        // Candidat déjà connecté → renvoyer vers son profil
-        if ( is_user_logged_in() && PC_Roles::is_candidat() ) {
-            $profil_url = get_permalink( get_option( 'pc_page_profil' ) ) ?: home_url( '/' );
-            wp_safe_redirect( $profil_url );
-            exit;
-        }
+        if ( is_user_logged_in() ) {
+            // Admin → aperçu
+            if ( current_user_can( 'manage_options' ) ) {
+                return '<div style="padding:20px;background:#1c1d1f;color:#e8e6e1;border-radius:8px;font-family:DM Sans,sans-serif;">'
+                    . '<strong>' . esc_html__( 'Aperçu admin', PC_TEXT_DOMAIN ) . '</strong> — '
+                    . esc_html__( 'Le formulaire d\'inscription est visible par les visiteurs non connectés.', PC_TEXT_DOMAIN )
+                    // Nom affiché SANS crochets : avec Elementor, le contenu passe deux fois par
+                    // do_shortcode(), qui reconvertit même &#91; &#93; en crochets → aperçu imbriqué.
+                    . '<br>' . esc_html__( 'Shortcode :', PC_TEXT_DOMAIN ) . ' <code>photo_contest_inscription</code></div>';
+            }
 
-        // Admin → message d'aperçu
-        if ( is_user_logged_in() && current_user_can( 'manage_options' ) ) {
-            return '<div style="padding:20px;background:#1c1d1f;color:#e8e6e1;border-radius:8px;font-family:DM Sans,sans-serif;">
-                <strong>Aperçu admin</strong> — Ce formulaire est visible par les visiteurs non connectés.<br>
-                Shortcode : <code>[photo_contest_inscription]</code>
-            </div>';
+            // Filet de sécurité si la redirection n'a pas eu lieu (candidat), ou autre compte
+            // connecté (jury…) : l'inscription AJAX n'est ouverte qu'aux visiteurs déconnectés.
+            $profil_id = (int) get_option( 'pc_page_profil' );
+            $lien      = PC_Roles::is_candidat() && $profil_id
+                ? ' <a href="' . esc_url( home_url( '/?page_id=' . $profil_id ) ) . '">' . esc_html__( 'Accéder à mon profil', PC_TEXT_DOMAIN ) . '</a>'
+                : '';
+            return '<p class="pc-notice">' . esc_html__( 'Vous êtes déjà connecté.', PC_TEXT_DOMAIN ) . $lien . '</p>';
         }
 
         wp_enqueue_style(  'pc-login', PC_PLUGIN_URL . 'public/css/pc-login.css', [], PC_VERSION . '.3' );
 
         $logo_url     = PC_Settings::get( 'logo_url', '' );
         $nom_concours = PC_Settings::get( 'nom_concours', 'SDLP' );
-        $reglement_url = PC_Settings::get( 'reglement_url', '' );
-        $reglement_texte = PC_Settings::get( 'reglement_texte',
-            'En participant à ce concours, vous acceptez que vos œuvres puissent être exposées et publiées dans le catalogue de l\'exposition. Vous certifiez être l\'auteur des photographies soumises et détenir tous les droits nécessaires.'
-        );
         $connexion_url = home_url( '/' . PC_Settings::get( 'login_slug', 'connexion' ) . '/' );
         $nonce_inscription = wp_create_nonce( 'pc_register_nonce' );
 

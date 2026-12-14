@@ -117,14 +117,21 @@ Déclenchements automatiques par `PC_Fluent_CRM` :
 | Événement | Action Fluent CRM |
 |-----------|-------------------|
 | Compte créé + email vérifié | Ajout à la liste "Candidats" |
-| Profil complété | Mise à jour des champs contact |
+| Profil enregistré | Mise à jour des champs contact + liste "Prochain concours" selon la case `opt_in_prochain` |
 | Photo retenue | Ajout à la liste "Retenus" + email annonce |
 | Photo refusée | Trigger automation `pc_photo_refusee` |
 | Paiement demandé | Trigger automation `pc_participation_demandee` (avec lien Stripe personnalisé) |
 | Paiement reçu | Ajout du tag "Payé" + email confirmation |
 | Photo au catalogue | Trigger automation `pc_photo_au_catalogue` |
 
-Les listes et tags sont configurables depuis `Concours Photo > Paramètres`. Si Fluent CRM n'est pas actif, le plugin log et continue sans erreur (graceful degradation).
+Les listes (`fluent_list_candidats`, `fluent_list_retenus`, `fluent_list_prochain`) et le tag (`fluent_tag_paye`) se choisissent dans `Photo Contest > Paramètres`, section « Fluent CRM ». Si Fluent CRM n'est pas actif, le plugin log et continue sans erreur (graceful degradation).
+
+**Consentement marketing (RGPD)** — `PC_Fluent_CRM::sync_contact()` :
+- Seule la case du profil « Je souhaite être prévenu(e) du prochain concours » (`opt_in_prochain`) vaut consentement.
+- Nouveau contact (ou contact `pending`) : `transactional` sans la case (e-mails du concours et automations, jamais les campagnes), `subscribed` avec. Source `photo-contest`.
+- Contact existant (fichier du club, désabonné…) : statut **conservé**, sauf case cochée → `subscribed` (Fluent CRM refuse de lui-même de réabonner un désabonné).
+- Décocher la case retire de la liste "Prochain concours" sans toucher au statut.
+- **Ne jamais remettre `'status' => 'subscribed'` en dur** dans les données de contact.
 
 ## Sécurité par rôle
 

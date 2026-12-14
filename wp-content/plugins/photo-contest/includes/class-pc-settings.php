@@ -43,6 +43,7 @@ class PC_Settings {
         // Fluent CRM
         'fluent_list_candidats'     => 0,          // ID liste Fluent CRM
         'fluent_list_retenus'       => 0,
+        'fluent_list_prochain'      => 0,          // candidats ayant coché « prévenu(e) du prochain concours »
         'fluent_tag_paye'           => 0,
 
         // Catalogue

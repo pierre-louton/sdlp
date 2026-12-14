@@ -103,8 +103,10 @@ Réglages dans **Concours Photo → Paramètres** (`pc_settings`) :
   test/live. URL du webhook à déclarer dans Stripe : `<home_url>/?pc_stripe_webhook=1`
   (événement `checkout.session.completed`).
 - **Relances** : offsets J-10 / J-5 avant la clôture du dépôt.
-- **Fluent CRM** : IDs de listes et tags ; automations `pc_paiement_confirme`,
-  `pc_relance_paiement` à créer côté Fluent CRM pour l'envoi réel des emails.
+- **Fluent CRM** : listes « Candidats », « Retenus », « Prochain concours » et tag « Payé »
+  (section Fluent CRM) ; automations `pc_paiement_confirme`, `pc_relance_paiement` à créer
+  côté Fluent CRM pour l'envoi réel des emails. Les candidats sont créés en « transactional »
+  (pas de campagnes) sauf s'ils cochent « prévenu(e) du prochain concours » dans leur profil.
 
 ## Pages et shortcodes
 
@@ -178,7 +180,8 @@ Les specs et plans d'implémentation sont archivés sous `docs/superpowers/`.
 4. Créer les automations Fluent CRM.
 5. Dérouler le guide `docs/superpowers/validation-2.1.0.md` (Stripe live, fuseau horaire,
    Fluent CRM).
-6. Mise en prod de décembre 2026 (PR #8 à #10 : e-mail vérifié, page d'inscription) :
+6. Mise en prod de décembre 2026 (PR #8 à #10 et #12 : e-mail vérifié, page d'inscription,
+   consentement Fluent CRM) :
    suivre la checklist `docs/deploiement-prod-2026-12.md`.
 
 ## Licence

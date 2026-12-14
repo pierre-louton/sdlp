@@ -27,7 +27,7 @@ Le plugin gère le cycle de vie complet d'un concours photo : inscription, dép�
 
 ## Environnement local (depuis décembre 2026)
 
-Reconstruit après un crash disque : l'ancien environnement Laragon n'existe plus.
+Reconstruit après un crash disque.
 
 | Élément | Emplacement / valeur |
 |---------|----------------------|
@@ -107,7 +107,7 @@ Le plugin attend que ces options pointent vers des IDs de pages WordPress exista
 | `pc_page_jury` | `espace-jury` | `[photo_contest_jury]` |
 | `pc_page_catalogue` | `catalogue` | `[photo_contest_catalogue]` |
 
-⚠️ **Page d'inscription ≠ page de profil**. Si la même page est utilisée pour les deux, on a une boucle de redirection. C'est arrivé pendant la mise en production sur le serveur Laragon — voir `skills/photo-contest-flows/SKILL.md`.
+⚠️ **Page d'inscription ≠ page de profil**. Si la même page est utilisée pour les deux, on a une boucle de redirection. C'est déjà arrivé en local — voir `skills/photo-contest-flows/SKILL.md`.
 
 La page de connexion `/connexion-photographe/` (ou autre slug défini dans `login_slug`) n'est **PAS** une page WordPress classique : elle est gérée par une **rewrite rule** dans `PC_Security::register_login_page()`. Ne pas créer de page wp-admin pour cette URL.
 
@@ -140,7 +140,7 @@ Ces problèmes ont été rencontrés et résolus. Ne pas refaire les mêmes erre
 Elementor démarre un output buffer sur `init` qui empêche tout `wp_set_auth_cookie()`, `wp_safe_redirect()` ou `header()` ultérieur. **Toute action nécessitant d'envoyer des headers doit s'exécuter sur `plugins_loaded` priorité 20** (après `pc_load_plugin` qui crée les instances, mais avant `init`). Voir `skills/elementor-gotchas/SKILL.md`.
 
 ### Timezone MySQL ≠ PHP
-Sur l'ancien environnement Laragon, MySQL tournait en UTC alors que PHP était en heure locale, et les comparaisons SQL `expires_at > NOW()` échouaient. L'environnement local actuel est aligné (MariaDB et PHP en Europe/Paris), mais rien ne garantit qu'il en soit de même en prod (O2Switch). **Toujours faire les comparaisons de dates côté PHP** avec `strtotime()` + `time()`.
+Un décalage de fuseau entre MySQL (UTC) et PHP (heure locale) fait échouer les comparaisons SQL `expires_at > NOW()`. L'environnement local actuel est aligné (MariaDB et PHP en Europe/Paris), mais rien ne garantit qu'il en soit de même en prod (O2Switch). **Toujours faire les comparaisons de dates côté PHP** avec `strtotime()` + `time()`.
 
 ### Rewrite rules après changement de slug
 Si `login_slug` change dans les paramètres, l'option `pc_login_rewrite_flushed` stocke le slug pour lequel le dernier flush a eu lieu. Si le slug change, on re-flush automatiquement. Ne pas stocker un booléen dans cette option.

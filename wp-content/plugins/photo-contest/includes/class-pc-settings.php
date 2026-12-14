@@ -176,7 +176,7 @@ class PC_Settings {
      * en timestamp epoch UTC, comparable à time(). null si vide/invalide.
      *
      * CRITIQUE : on ancre sur wp_timezone() (Réglages -> Général), jamais sur strtotime()/date()
-     * nus ni l'horloge serveur. Laragon (dev) et O2Switch (prod) n'ont pas le même fuseau système ;
+     * nus ni l'horloge serveur. Le dev local et O2Switch (prod) peuvent ne pas avoir le même fuseau système ;
      * cet ancrage garantit que la deadline se déclenche au même instant réel partout.
      */
     private static function date_to_ts( mixed $value ): ?int {

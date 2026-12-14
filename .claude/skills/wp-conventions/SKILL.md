@@ -223,6 +223,6 @@ Options à part (pour rapidité d'accès) :
 - ❌ Hardcoder un slug ou ID de page → toujours `PC_Settings::get()` ou `get_option('pc_page_*')`
 - ❌ Mettre du HTML dans une option → utiliser une page WP avec shortcode
 - ❌ Faire confiance à `$_POST`/`$_GET` sans sanitization
-- ❌ Stocker des dates en string sans timezone → préférer Unix timestamp ou MySQL DATETIME avec gestion timezone côté PHP (voir piège Laragon dans CLAUDE.md)
+- ❌ Stocker des dates en string sans timezone → préférer Unix timestamp ou MySQL DATETIME avec gestion timezone côté PHP (voir piège timezone dans CLAUDE.md)
 - ❌ Appeler `get_header()`/`get_footer()` depuis `template_redirect` → conflit Elementor
 - ❌ Mettre à jour un fichier sans incrémenter `PC_VERSION` (ou son suffixe `.2`, `.3` dans `wp_enqueue_*`) → cache navigateur tenace

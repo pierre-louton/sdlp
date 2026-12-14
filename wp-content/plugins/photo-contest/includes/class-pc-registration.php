@@ -180,7 +180,7 @@ class PC_Registration {
         $table = PC_Database::table( PC_Database::TABLE_EMAIL_TOKENS );
 
         // La comparaison expires_at > NOW() peut échouer sur des serveurs locaux
-        // (Laragon, WAMP) à cause d'un décalage de timezone entre PHP et MySQL.
+        // (WAMP, etc.) à cause d'un décalage de timezone entre PHP et MySQL.
         // On récupère le token sans filtrer sur la date et on compare côté PHP.
         $row = $wpdb->get_row( $wpdb->prepare(
             "SELECT * FROM {$table} WHERE token = %s AND type = 'email_verification' AND used = 0",

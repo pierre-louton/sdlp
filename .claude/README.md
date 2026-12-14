@@ -27,14 +27,14 @@ Ce dossier contient toute la configuration pour travailler avec Claude Code sur 
 
 ### Étape 1 — Copier les fichiers dans votre projet
 
-Depuis la racine de votre WordPress (`C:\laragon\www\sdlp\` chez vous) :
+Depuis la racine de votre WordPress (`C:\www\sdlp\` chez vous) :
 
 ```bash
 # Le CLAUDE.md va à la racine du projet (pas dans le plugin lui-même)
-cp CLAUDE.md C:\laragon\www\sdlp\CLAUDE.md
+cp CLAUDE.md C:\www\sdlp\CLAUDE.md
 
 # Le dossier .claude/ va aussi à la racine
-cp -r .claude C:\laragon\www\sdlp\.claude
+cp -r .claude C:\www\sdlp\.claude
 ```
 
 **Important** : `CLAUDE.md` et `.claude/` vont à la **racine WordPress**, pas dans `wp-content/plugins/photo-contest/`. Comme ça, Claude Code voit toute la structure WordPress (thème, autres plugins) en plus du plugin.
@@ -57,7 +57,7 @@ claude --version
 ### Étape 3 — Premier lancement
 
 ```bash
-cd C:\laragon\www\sdlp
+cd C:\www\sdlp
 claude
 ```
 
@@ -75,7 +75,7 @@ Claude devrait répondre avec un résumé incluant :
 - Le nom du projet (SDLP / Photo Contest Manager)
 - La stack technique (WordPress + Elementor + Stripe + Fluent CRM)
 - Les 5 pages principales et leurs shortcodes
-- Les pièges connus (Elementor, timezone Laragon)
+- Les pièges connus (Elementor, timezone MySQL/PHP)
 
 Si Claude ne mentionne pas ces points, c'est que `CLAUDE.md` n'est pas au bon endroit.
 

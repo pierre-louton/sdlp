@@ -92,7 +92,7 @@ wp-content/plugins/photo-contest/
 - Capabilities : `pc_manage_contest_settings`, `pc_manage_payments`
 - Rôles : `pc_candidat`, `jurymembre`, `pc_catalogue_editor` (note : `jurymembre` sans préfixe pour raisons historiques)
 - Query vars : `pc_login`, `pc_verify_email`, `pc_email_verifie`, `pc_verify_error`, `pc_stripe_webhook`
-- Hooks : `pc_inscription_paiement_recu`, `pc_photo_retenue`, etc.
+- Hooks : `pc_paiement_panier_recu`, `pc_photo_statut_changed`, etc.
 - Constantes : `PC_PLUGIN_DIR`, `PC_PLUGIN_URL`, `PC_VERSION`, `PC_TEXT_DOMAIN`
 - Text domain pour i18n : `photo-contest`
 
@@ -114,15 +114,22 @@ Le plugin attend que ces options pointent vers des IDs de pages WordPress exista
 
 La page de connexion `/connexion-photographe/` (ou autre slug défini dans `login_slug`) n'est **PAS** une page WordPress classique : elle est gérée par une **rewrite rule** dans `PC_Security::register_login_page()`. Ne pas créer de page wp-admin pour cette URL.
 
-## Cycle de vie d'une photo — 7 statuts
+## Cycle de vie d'une photo — 5 statuts, paiement AVANT le jury
+
+Deux champs distincts : le **statut de la photo** (`wp_pc_photos.statut`, libellés dans `PC_STATUTS_PHOTO`) et son **paiement** (`wp_pc_payments.statut_paiement` : `en_attente` → `paiement_recu`, ou `echoue` / `rembourse`). Le paiement ne change jamais le statut de la photo.
 
 ```
-en_attente → en_cours_examen → retenue ─┐
-                              → refusee ┘
-retenue → participation_demandee → paiement_recu → au_catalogue
+dépôt → en_attente ── paiement Stripe (webhook) : statut_paiement = paiement_recu,
+            │         la photo reste en_attente ; seules les photos payées vont au jury
+            ↓ premier vote d'un juré (PC_Jury::voter)
+        en_examen ── délibération (unanimité / majorité / quorum) ──→ retenue | refusee
+
+clôture du jury (admin, PC_Payments::execute_cloture) :
+  en_attente / en_examen restantes (non payées ou non départagées) → refusee
+  retenue → au_catalogue (+ entrée wp_pc_catalogue_items)
 ```
 
-Les transitions sont automatiques. Le jury déclenche `retenue` ou `refusee`, le reste s'enchaîne via le webhook Stripe et la clôture du jury. Les e-mails aux candidats (paiement reçu, relances J-10/J-5, résultats à la clôture) sont envoyés par `PC_Mailer`, voir `skills/photo-contest-flows/SKILL.md`.
+Les transitions sont automatiques : le jury produit `retenue` / `refusee`, la clôture fait le reste. Un candidat ne peut supprimer qu'une photo `en_attente` ou `refusee`. Les e-mails aux candidats (paiement reçu, relances J-10/J-5 des photos non réglées, résultats à la clôture) sont envoyés par `PC_Mailer`, voir `skills/photo-contest-flows/SKILL.md`.
 
 ## Conventions de code — règles strictes
 

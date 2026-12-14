@@ -79,13 +79,19 @@ FROM wp_pc_photos
 WHERE user_id = ?
 ORDER BY ordre ASC;
 
--- Photos retenues sans paiement reçu
+-- Photos jugées ou en délibération sans paiement reçu (anomalie : le paiement a lieu
+-- AVANT le jury, qui ne voit que les photos payées ; le statut de la photo ne bouge pas au paiement)
 SELECT ph.id, ph.titre, u.user_email, ph.statut
 FROM wp_pc_photos ph
 INNER JOIN wp_users u ON u.ID = ph.user_id
 LEFT JOIN wp_pc_payments pmt ON pmt.photo_id = ph.id AND pmt.statut_paiement = 'paiement_recu'
-WHERE ph.statut = 'participation_demandee' 
+WHERE ph.statut IN ('en_examen', 'retenue', 'au_catalogue')
 AND pmt.id IS NULL;
+
+-- Photos à payer d'un candidat (ce que contient son panier « Caddy »)
+SELECT ph.id, ph.titre FROM wp_pc_photos ph
+WHERE ph.user_id = ? AND ph.statut = 'en_attente'
+AND NOT EXISTS (SELECT 1 FROM wp_pc_payments pmt WHERE pmt.photo_id = ph.id AND pmt.statut_paiement = 'paiement_recu');
 ```
 
 ## Délibération jury

@@ -1,31 +1,38 @@
-# M4 — Plan de test : flux de paiement groupé par token (Phase 2)
+# M4 — Plan de test : paiement groupé par token (paiement AVANT le jury)
 
-> Plan de validation du flux de paiement groupé introduit en Phase 2 (Task 9, commit `6e3581d`).
-> Couvre l'endpoint `/?pc_pay=<token>`, la clôture délibération, le webhook Stripe et la cascade de statuts.
+> Plan de validation du paiement des photos par le candidat, pendant la phase de dépôt.
+> Couvre le panier « Caddy » de `/mon-profil/`, l'endpoint `/?pc_pay=<token>`, le webhook Stripe et ses effets.
 >
 > Fichier de code testé : `wp-content/plugins/photo-contest/includes/class-pc-payments.php`
-> — endpoint `maybe_handle_payment_link()`, clôture `execute_cloture()`,
+> — panier `ajax_create_caddy_session()` + `creer_lignes_panier()`, endpoint `maybe_handle_payment_link()`,
 >   webhook `on_checkout_completed()` + `on_token_checkout_completed()`.
+>
+> Historique : jusqu'à la Phase 2 (commit `6e3581d`), le paiement avait lieu **après** le jury (tokens créés à la clôture,
+> statuts `participation_demandee` / `paiement_recu` sur la photo, cron `pc_send_payment_email_batch`). Ce modèle n'existe plus.
 
 ## Rappel du flux
 
 ```
-Clôture jury → 1 payment_token (UUID v4) par candidat
-            → photos retenue → participation_demandee
-            → INSERT 1 ligne/photo dans wp_pc_payments (en_attente, même token)
+Phase de dépôt (PC_Settings::is_depot_actif)
+Candidat → /mon-profil/, section « Caddy » → AJAX ajax_create_caddy_session()
+            → creer_lignes_panier() : 1 payment_token (UUID v4) pour le panier
+            → 1 ligne/photo en_attente non payée dans wp_pc_payments (en_attente, même token,
+              montant = montant_participation_cts) ; ligne en_attente orpheline du candidat remplacée
+            → renvoie l'URL home_url('/?pc_pay=<token>')
                     ↓
-Cron pc_send_payment_email_batch → email avec lien home_url('/?pc_pay=<token>')
-                    ↓
-Candidat clique → maybe_handle_payment_link() (plugins_loaded:20, Elementor-safe)
+maybe_handle_payment_link() (plugins_loaded:20, Elementor-safe)
             → valide token UUID v4 + ownership user_id → Stripe Checkout
-              (1 line_item par photo en_attente, metadata pc_payment_token + pc_user_id)
+              (1 line_item par ligne en_attente, metadata pc_payment_token + pc_user_id)
                     ↓
 Stripe → webhook checkout.session.completed → on_checkout_completed()
             → détecte pc_payment_token → on_token_checkout_completed()
-            → toutes les lignes en_attente du token → paiement_recu
+            → chaque ligne en_attente du token → paiement_recu (UPDATE conditionné à en_attente)
             → reference_externe = payment_intent (posée ICI uniquement)
-            → PC_Photos::update_statut('paiement_recu') par photo
-            → cascade Fluent CRM (tag "Payé") + entrée wp_pc_catalogue_items
+            → la PHOTO garde son statut en_attente : elle devient visible du jury
+            → do_action('pc_paiement_panier_recu') : tag Fluent CRM « Payé »
+            → e-mail « Paiement reçu » par l'événement cron pc_cron_mail_paiement (PC_Mailer)
+                    ↓
+Fermeture des dépôts → jury (photos payées seulement) → clôture : retenue → au_catalogue
 ```
 
 ## Environnement & pré-requis
@@ -33,9 +40,9 @@ Stripe → webhook checkout.session.completed → on_checkout_completed()
 | Élément | Attendu |
 |---|---|
 | Plugin actif | `photo-contest/photo-contest.php` dans `active_plugins` |
-| Version | `PC_VERSION = 2.0.0` |
+| Version | `PC_VERSION = 2.1.0` |
 | Tables | `wp_pc_payments`, `wp_pc_photos`, `wp_pc_catalogue_items` |
-| Colonnes `wp_pc_payments` | `payment_token` (varchar 64, indexée), `statut_paiement` (enum), `reference_externe` (varchar 255), `email_envoye_at`, `nb_relances`, `derniere_relance_at`, `montant_centimes`, `devise`, `methode` |
+| Colonnes `wp_pc_payments` | `payment_token` (varchar 64, indexée), `statut_paiement` (enum), `reference_externe` (varchar 255), `montant_centimes`, `devise`, `methode` (et `email_envoye_at`, `nb_relances`, `derniere_relance_at`, hérités de l'ancien modèle, plus utilisés) |
 | Webhook URL | `<home_url>/?pc_stripe_webhook=1` |
 
 **WP-CLI** : `C:\wp-cli\wp.bat`, depuis PowerShell. Sinon, client MySQL direct :
@@ -62,70 +69,47 @@ Carte test : `4242 4242 4242 4242`, date future, CVC quelconque.
 
 ---
 
-## Scénario 1 — Préparation : photos `retenue` (jury)
+## Scénario 1 — Préparation : photos `en_attente` non payées (phase de dépôt)
 
-**But** : ≥ 2 photos `retenue` pour 1 candidat (+ idéalement 1 photo pour un 2e candidat → test multi-token).
+**But** : ≥ 2 photos `en_attente` sans paiement pour 1 candidat (+ idéalement 1 photo pour un 2e candidat → test multi-token).
 
-**Option A (réaliste)** : voter R via `/espace-jury/` (rôle `jurymembre`) jusqu'au seuil de décision.
-
-**Option B (raccourci dev, DESTRUCTIF — valider avant exécution)** :
-```sql
-UPDATE wp_pc_photos SET statut='retenue' WHERE id IN (50,51,52,53);
--- multi-candidat : affecter une photo à un 2e user_id puis la passer 'retenue'
-```
+**Pré-conditions** : dépôts ouverts (`depot_actif` coché, entre `date_ouverture` et `date_fermeture_depot`), sinon le panier refuse (« Aucune photo à payer » ou dépôts fermés).
 
 **Vérif** :
 ```sql
-SELECT user_id, COUNT(*) FROM wp_pc_photos WHERE statut='retenue' GROUP BY user_id;
+SELECT p.user_id, COUNT(*) AS a_payer FROM wp_pc_photos p
+WHERE p.statut = 'en_attente'
+  AND NOT EXISTS (SELECT 1 FROM wp_pc_payments pay WHERE pay.photo_id = p.id AND pay.statut_paiement = 'paiement_recu')
+GROUP BY p.user_id;
 ```
-✅ ≥ 1 candidat avec ≥ 1 photo `retenue`.
+✅ ≥ 1 candidat avec ≥ 1 photo à payer.
 
 ---
 
-## Scénario 2 — Clôture délibération → génération des tokens groupés
+## Scénario 2 — Panier « Caddy » → création du token
 
-**Action** : page admin « Clôture délibération » (bouton irréversible) → `PC_Payments::execute_cloture()`.
-Sans WP-CLI : via la page wp-admin, ou un script PHP one-shot chargeant `wp-load.php`.
+**Action** : connecté en candidat, `/mon-profil/`, section « Caddy », bouton de paiement (AJAX `pc_create_caddy_session`, nonce `pc_profile_nonce`).
 
-**Vérif AVANT** :
+**Vérif APRÈS** (avant d'être sur Stripe) :
 ```sql
-SELECT statut, COUNT(*) FROM wp_pc_photos GROUP BY statut;
-SELECT COUNT(*) FROM wp_pc_payments;          -- attendu : 0
-```
-
-**Vérif APRÈS** :
-```sql
--- 1 token par candidat, N lignes par token
-SELECT user_id, payment_token, COUNT(*) nb_photos,
-       SUM(montant_centimes) total_cts,
+SELECT user_id, payment_token, COUNT(*) nb_photos, SUM(montant_centimes) total_cts,
        GROUP_CONCAT(statut_paiement) statuts
-FROM wp_pc_payments
-GROUP BY user_id, payment_token;
+FROM wp_pc_payments GROUP BY user_id, payment_token;
 
--- les photos retenues passent en participation_demandee
+-- les photos ne changent PAS de statut
 SELECT statut, COUNT(*) FROM wp_pc_photos GROUP BY statut;
-
--- plus aucune photo en délibération
-SELECT COUNT(*) FROM wp_pc_photos WHERE statut IN ('en_attente','en_examen'); -- attendu : 0
-
--- format UUID v4 des tokens
-SELECT DISTINCT payment_token FROM wp_pc_payments
-WHERE payment_token NOT REGEXP '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$';
--- attendu : 0 ligne
 ```
 
 **Critères de succès** :
-- 1 `payment_token` UUID v4 **distinct par candidat**, partagé par toutes ses lignes
-- Nombre de lignes du token = nombre de photos retenues du candidat
-- Lignes : `statut_paiement='en_attente'`, `montant_centimes=200`, `devise='EUR'`, `methode='stripe_checkout'`, `reference_externe=NULL`, `email_envoye_at=NULL`, `nb_relances=0`
-- Photos `retenue` → `participation_demandee` ; reste de la délibération → `refusee`
-- `pc_settings` : `jury_actif=false`, `cloture_effectuee_at`=timestamp, `cloture_en_cours=0`
-- Event cron `pc_send_payment_email_batch` planifié
+- 1 `payment_token` UUID v4 pour ce panier, partagé par toutes ses lignes
+- Nombre de lignes = photos `en_attente` non payées du candidat
+- Lignes : `statut_paiement='en_attente'`, `montant_centimes` = `montant_participation_cts`, `devise`, `methode='stripe_checkout'`, `reference_externe=NULL`
+- Relancer le panier remplace les lignes `en_attente` du candidat (pas de doublon par photo)
+- La réponse AJAX contient l'URL `/?pc_pay=<token>`
 
 **Critères d'échec (BLOQUANTS)** :
-- Un même token sur 2 `user_id` → bug de groupement
-- Lignes en double pour une photo → double exécution (vérifier le verrou `cloture_en_cours` 300 s)
-- `montant_centimes` ≠ 200 → mauvaise lecture du réglage
+- Une photo déjà payée remise dans le panier → double facturation
+- Une ligne d'un autre candidat supprimée ou réutilisée
 
 ---
 
@@ -156,7 +140,7 @@ UPDATE wp_pc_payments SET statut_paiement='paiement_recu' WHERE payment_token='<
 
 ## Scénario 4 — Création session Stripe Checkout (nécessite `sk_test_`)
 
-**Pré-conditions** : clé `sk_test_...` valide, connecté en propriétaire du token, ≥ 1 ligne `en_attente`.
+**Pré-conditions** : clé `sk_test_...` valide, connecté en propriétaire du token (créé au scénario 2), ≥ 1 ligne `en_attente`.
 
 **Étapes** :
 1. Ouvrir `/?pc_pay=<token>` connecté en bon user
@@ -200,24 +184,27 @@ FROM wp_pc_payments WHERE payment_token='<token>';
 -- montant préservé par ligne (jamais écrasé par amount_total)
 SELECT DISTINCT montant_centimes FROM wp_pc_payments WHERE payment_token='<token>'; -- attendu : 200
 
--- cascade photos
+-- les photos gardent leur statut (le paiement ne le change pas)
 SELECT id, statut FROM wp_pc_photos
-WHERE id IN (SELECT photo_id FROM wp_pc_payments WHERE payment_token='<token>'); -- attendu : 'paiement_recu'
+WHERE id IN (SELECT photo_id FROM wp_pc_payments WHERE payment_token='<token>'); -- attendu : 'en_attente'
 
--- catalogue alimenté
-SELECT COUNT(*) FROM wp_pc_catalogue_items;
+-- e-mail « Paiement reçu » programmé (puis envoyé au passage du cron)
+-- wp cron event list --hook=pc_cron_mail_paiement --fields=hook,args,next_run_relative
 ```
 
 **Critères de succès** :
 - Toutes les lignes `en_attente` du token → `paiement_recu`
 - `reference_externe` = `payment_intent` (pi_…) **identique** sur toutes les lignes
 - `montant_centimes` **inchangé** (200) — `amount_total` (N×200) ne doit JAMAIS écraser le montant unitaire
-- Chaque photo → `paiement_recu` (cascade Fluent CRM + entrée catalogue)
+- Chaque photo reste `en_attente` et apparaît dans `/espace-jury/` une fois la phase jury ouverte
+- Tag Fluent CRM « Payé » posé (si `fluent_tag_paye` est réglé), **avant** la mise en file de l'e-mail
+- Un e-mail « Paiement reçu » (nombre de photos et montant du panier), en local dans `wp-content/pc-mails-local/`
+- Aucune entrée `wp_pc_catalogue_items` (le catalogue n'est alimenté qu'à la clôture du jury)
 
 **Critères d'échec** :
 - Une seule ligne mise à jour sur N → boucle `foreach` cassée
 - `montant_centimes` devenu N×200 → régression
-- Photo non basculée → `update_statut` non appelé
+- Photo passée à un autre statut que `en_attente` → régression vers l'ancien modèle
 
 ---
 
@@ -232,9 +219,9 @@ SELECT id, statut_paiement, reference_externe, updated_at FROM wp_pc_payments WH
 -- ... rejeu ... aucune ligne ne doit changer
 ```
 
-**Succès** : `on_token_checkout_completed` fait `SELECT ... WHERE statut_paiement='en_attente'` → 0 ligne au rejeu → `return` immédiat. `reference_externe` et `updated_at` inchangés, pas de doublon catalogue, pas de 2e email Fluent CRM.
+**Succès** : `on_token_checkout_completed` fait `SELECT ... WHERE statut_paiement='en_attente'` → 0 ligne au rejeu → `return` immédiat. `reference_externe` et `updated_at` inchangés, pas de 2e tag ni de 2e e-mail « Paiement reçu ». Deux livraisons **simultanées** ne comptent que les lignes réellement passées de `en_attente` à `paiement_recu` (UPDATE conditionné) : un seul e-mail.
 
-**Échec (BLOQUANT)** : nouvelle entrée catalogue ou `updated_at` modifié.
+**Échec (BLOQUANT)** : `updated_at` modifié ou second e-mail.
 
 ---
 
@@ -262,19 +249,15 @@ SELECT photo_id, statut_paiement, reference_externe FROM wp_pc_payments WHERE pa
 
 ---
 
-## Scénario 8 — Cron envoi d'emails groupés (annexe)
+## Scénario 8 — Relances J-10 / J-5 des photos non réglées (annexe)
 
-`pc_send_payment_email_batch` envoie 1 email par groupe `(user_id, payment_token)` où `email_envoye_at IS NULL`, par lots de `email_batch_size=20`.
+Le cron quotidien `pc_relance_impayes_daily` met en file (`PC_Mailer`, lot `relance_{rang}_{Ymd}`) les candidats ayant au moins une photo `en_attente` non payée, à J-`relance_offset_1` et J-`relance_offset_2` de `date_fermeture_depot`. Envoi entre 8 h et 21 h, panier relu à l'envoi (un candidat qui a payé entre-temps n'est pas relancé).
 
 ```sql
-SELECT user_id, payment_token,
-       MIN(email_envoye_at) envoye, MAX(nb_relances) relances
-FROM wp_pc_payments
-WHERE payment_token IS NOT NULL
-GROUP BY user_id, payment_token;
+SELECT option_name, LEFT(option_value, 80) FROM wp_options WHERE LEFT(option_name, 9) = 'pc_mails_';
 ```
 
-**Critères** : après le tick, `email_envoye_at` renseigné (1 fois par groupe), pas de double envoi au re-tick (filtre `IS NULL`). Lien email = `home_url('/?pc_pay=<token>')`.
+**Critères** : un lot par relance (pas de second lot le même jour), e-mail avec le nombre de photos non réglées, le montant dû et les jours restants recalculés à l'envoi.
 
 ---
 
@@ -282,16 +265,14 @@ GROUP BY user_id, payment_token;
 
 ```sql
 DELETE FROM wp_pc_payments WHERE payment_token='<token>';
-UPDATE wp_pc_photos SET statut='en_examen' WHERE id IN (50,51,52,53);
-DELETE FROM wp_pc_catalogue_items WHERE photo_id IN (50,51,52,53);
--- pc_settings : jury_actif=true, cloture_effectuee_at=0
+-- les photos sont restées en_attente : rien à rétablir côté wp_pc_photos
 ```
 
 ---
 
 ## Synthèse
 
-**Automatisable (lecture seule)** : environnement, version, schémas, snapshot BDD, format UUID des tokens, vérifs de statut avant/après chaque étape.
+**Automatisable (lecture seule)** : environnement, version, schémas, snapshot BDD, format UUID des tokens, vérifs avant/après chaque étape. Les tests du dépôt `tests/test-pc-caddy.php` couvrent le panier et la clôture (cette dernière dans une transaction annulée).
 
 **Manuel (Stripe)** : scénarios 4–7 (Checkout + webhook) nécessitent une vraie `sk_test_` et un `whsec_` + `stripe listen`. Les cas 3a–3g de l'endpoint sont testables au navigateur dès qu'un token existe.
 

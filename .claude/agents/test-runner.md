@@ -103,7 +103,7 @@ wp user list --search='test-%@example.com' --field=ID | xargs -I {} wp user dele
 ### Test 3 : Vote jury
 
 **Pré-conditions** :
-- Au moins 1 photo en statut `en_attente`
+- Au moins 1 photo en statut `en_attente` **payée** (ligne `paiement_recu` dans `wp_pc_payments`, voir test 4 : le paiement a lieu avant le jury, une photo non payée n'est pas présentée au jury)
 - Au moins 1 membre du jury (rôle `jurymembre`)
 - Phase jury active dans les paramètres
 
@@ -116,7 +116,7 @@ wp user list --search='test-%@example.com' --field=ID | xargs -I {} wp user dele
 
 **Critères de succès** :
 - Entrées dans `wp_pc_jury_votes` avec `juror_id` du juré
-- Statut photo passe à `en_cours_examen` au premier vote
+- Statut photo passe à `en_examen` au premier vote
 - Si seuil atteint → passage automatique à `retenue`/`refusee`
 
 **Critères d'échec** :
@@ -129,19 +129,21 @@ wp user list --search='test-%@example.com' --field=ID | xargs -I {} wp user dele
 - Mode Stripe = Test
 - Clés Stripe Test configurées
 - Webhook configuré dans le dashboard Stripe Test
-- Une photo en statut `participation_demandee`
+- Pendant la phase de dépôt, un candidat avec au moins une photo `en_attente` non réglée
+- (À faire avant le test 3 : le paiement a lieu AVANT le jury)
 
 **Étapes** :
-1. Cliquer sur le lien de paiement reçu par email
+1. Connecté en candidat, aller sur `/mon-profil/`, section « Caddy », et lancer le paiement (endpoint `/?pc_pay=<token>`)
 2. Sur Stripe Checkout, utiliser la carte test `4242 4242 4242 4242`
 3. Compléter le paiement
-4. Vérifier la redirection vers la page de succès
+4. Vérifier le retour vers l'espace candidat (`pc_paiement=ok`)
 
 **Critères de succès** :
-- Entrée dans `wp_pc_payments` avec statut `paiement_recu`
-- Référence Stripe stockée
-- Photo passe en statut `paiement_recu`
-- Email de confirmation reçu via Fluent CRM
+- Lignes de `wp_pc_payments` du panier passées en `paiement_recu`, référence Stripe stockée
+- La photo **reste** `en_attente` (le paiement ne change pas son statut) et devient visible du jury
+- Tag Fluent CRM « Payé » posé
+- E-mail « Paiement reçu » envoyé par `PC_Mailer` via l'événement cron `pc_cron_mail_paiement` (en local : `.eml` dans `wp-content/pc-mails-local/`)
+- Rejouer le webhook ne renvoie ni e-mail ni tag
 
 **Cartes test Stripe** :
 - `4242 4242 4242 4242` : succès
@@ -151,7 +153,7 @@ wp user list --search='test-%@example.com' --field=ID | xargs -I {} wp user dele
 ### Test 5 : Export catalogue
 
 **Pré-conditions** :
-- Au moins 1 photo en statut `paiement_recu` ou `au_catalogue`
+- Clôture du jury effectuée (Photo Contest → Clôture) : au moins 1 photo en statut `au_catalogue`
 - Connecté en tant que `pc_catalogue_editor`
 
 **Étapes** :

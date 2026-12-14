@@ -178,6 +178,8 @@ Les specs et plans d'implémentation sont archivés sous `docs/superpowers/`.
 4. Créer les automations Fluent CRM.
 5. Dérouler le guide `docs/superpowers/validation-2.1.0.md` (Stripe live, fuseau horaire,
    Fluent CRM).
+6. Mise en prod de décembre 2026 (PR #8 à #10 : e-mail vérifié, page d'inscription) :
+   suivre la checklist `docs/deploiement-prod-2026-12.md`.
 
 ## Licence
 

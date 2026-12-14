@@ -1,6 +1,6 @@
 ---
 name: db-inspector
-description: Analyste de la base de données du plugin Photo Contest. À invoquer quand le comportement du plugin est incohérent et qu'il faut diagnostiquer en BDD — incohérences de statuts, photos orphelines, paiements en attente bloqués, comptes utilisateur mal configurés. Connaît le schéma des 6 tables custom, leurs relations, et les requêtes types de diagnostic. Propose des requêtes SQL de lecture en priorité, et toujours un script de réparation avec sauvegarde avant tout UPDATE/DELETE.
+description: Analyste de la base de données du plugin Photo Contest. À invoquer quand le comportement du plugin est incohérent et qu'il faut diagnostiquer en BDD — incohérences de statuts, photos orphelines, paiements en attente bloqués, comptes utilisateur mal configurés. Connaît le schéma des 7 tables custom, leurs relations, et les requêtes types de diagnostic. Propose des requêtes SQL de lecture en priorité, et toujours un script de réparation avec sauvegarde avant tout UPDATE/DELETE.
 tools: Read, Bash, Grep
 ---
 
@@ -14,66 +14,78 @@ Tu es un analyste de base de données qui maîtrise le schéma complet du plugin
 
 ## Schéma BDD du plugin
 
+Relevé sur la base (schéma 2.1.0). En cas de doute, la référence est `includes/class-pc-database.php` ou `SHOW COLUMNS FROM wp_pc_x`. Aucune clé étrangère SQL : les liens ci-dessous sont implicites, rien n'est supprimé en cascade.
+
 ```
 wp_pc_profiles (extension de wp_users pour les candidats)
 ├── id
-├── user_id (FK wp_users.ID)
-├── nom, prenom, date_naissance
-├── adresse, ville, code_postal, pays, telephone
-├── email_verifie (0/1)
-├── reglement_accepte (0/1)
-├── reglement_accepte_at (datetime)
+├── user_id (→ wp_users.ID)
+├── prenom, nom, date_naissance
+├── adresse_rue, code_postal, ville, pays, telephone
 ├── profil_complet (0/1)
+├── reglement_accepte (0/1), reglement_date (datetime)
+├── email_verifie (0/1)
+├── opt_in_prochain (0/1) — case « prévenu(e) du prochain concours » (liste Fluent « Prochain concours »)
+├── paiement_inscription_recu (0/1) — hérité de l'ancien paiement à l'inscription, plus utilisé
 └── created_at, updated_at
 
 wp_pc_photos
 ├── id
-├── user_id (FK wp_users.ID)
+├── user_id (→ wp_users.ID)
+├── category_id (→ wp_pc_categories.id)
 ├── titre
-├── filename (nom du fichier original)
-├── ratio_type ('paysage' | 'portrait')
-├── ratio_value (float)
-├── largeur, hauteur (pixels)
-├── poids_octets
+├── nom_fichier (nom du fichier original), chemin_fichier (chemin serveur)
+├── hash_sha1 (détection des doublons)
+├── taille_octets, largeur_px, hauteur_px
+├── ratio_type ('3_2' | '2_3' | 'invalide')
 ├── statut ('en_attente'|'en_examen'|'retenue'|'refusee'|'au_catalogue') — VARCHAR, liste dans PC_STATUTS_PHOTO ; le paiement est dans wp_pc_payments, pas ici
-├── ordre (int, pour tri candidat)
+├── ordre_affichage (int, tri)
+└── created_at, updated_at
+
+wp_pc_categories
+├── id
+├── nom
+├── actif (0/1)
 └── created_at, updated_at
 
 wp_pc_jury_votes
 ├── id
-├── photo_id (FK wp_pc_photos.id)
-├── juror_id (FK wp_users.ID)
-├── vote ('retenir' | 'refuser')
+├── photo_id (→ wp_pc_photos.id)
+├── jury_user_id (→ wp_users.ID)
+├── decision ('retenue' | 'refusee')
 ├── commentaire (text, optionnel)
-└── created_at, updated_at
+├── created_at (pas de updated_at : un nouveau vote du même juré met la ligne à jour)
+└── clé UNIQUE (photo_id, jury_user_id) : un seul vote par juré et par photo
 
-wp_pc_payments
+wp_pc_payments (une ligne par photo et par passage en caisse)
 ├── id
-├── photo_id (FK wp_pc_photos.id)
-├── user_id (FK wp_users.ID)
-├── montant_centimes (int)
-├── devise (varchar)
+├── photo_id (→ wp_pc_photos.id)
+├── user_id (→ wp_users.ID)
+├── montant_centimes (int), devise (varchar 3)
 ├── statut_paiement ('en_attente'|'paiement_recu'|'echoue'|'rembourse')
-├── reference_externe (varchar, ID session Stripe)
-├── webhook_event_id (varchar, idempotence)
+├── payment_token (UUID v4 partagé par les lignes d'un même panier)
+├── reference_externe (payment_intent Stripe, posé par le webhook)
+├── methode ('stripe_checkout', …)
+├── email_envoye_at, derniere_relance_at, nb_relances — hérités de l'ancien modèle, plus utilisés
 └── created_at, updated_at
 
-wp_pc_catalogue_items
+wp_pc_catalogue_items (créées à la clôture du jury, une par photo au_catalogue)
 ├── id
-├── photo_id (FK wp_pc_photos.id)
-├── ordre (int)
-├── titre_planche
+├── photo_id (→ wp_pc_photos.id)
+├── user_id (→ wp_users.ID)
+├── titre_catalogue
 ├── biographie
-├── format_tirage
+├── tirage
+├── ordre_catalogue (int)
+├── inclus_catalogue (0/1)
 ├── notes_editeur
-├── inclus (0/1)
 └── created_at, updated_at
 
 wp_pc_email_tokens
 ├── id
-├── user_id (FK wp_users.ID)
-├── token (varchar 64, unique)
-├── type ('email_verification' | etc.)
+├── user_id (→ wp_users.ID)
+├── token (varchar 64, UNIQUE)
+├── type ('email_verification')
 ├── expires_at (datetime)
 ├── used (0/1)
 └── created_at
@@ -135,19 +147,14 @@ SELECT COUNT(*) FROM wp_pc_photos WHERE statut = 'retenue';
 -- Photo Contest → Clôture (idempotente, et l'e-mail de résultats ne repart pas pour la même édition).
 ```
 
-### Doublons de votes du jury
+### Votes orphelins (photo ou juré supprimé)
+Pas de doublon possible : la clé UNIQUE (photo_id, jury_user_id) l'interdit. En revanche, rien ne supprime les votes en cascade.
 ```sql
-SELECT photo_id, juror_id, COUNT(*) AS nb
-FROM wp_pc_jury_votes
-GROUP BY photo_id, juror_id
-HAVING nb > 1;
-
--- S'il y en a, garder le plus récent
-DELETE v1 FROM wp_pc_jury_votes v1
-INNER JOIN wp_pc_jury_votes v2
-WHERE v1.photo_id = v2.photo_id 
-  AND v1.juror_id = v2.juror_id 
-  AND v1.id < v2.id;
+SELECT v.id, v.photo_id, v.jury_user_id, v.decision
+FROM wp_pc_jury_votes v
+LEFT JOIN wp_pc_photos ph ON ph.id = v.photo_id
+LEFT JOIN wp_users u ON u.ID = v.jury_user_id
+WHERE ph.id IS NULL OR u.ID IS NULL;
 ```
 
 ### Tokens expirés mais marqués utilisés

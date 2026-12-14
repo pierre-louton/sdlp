@@ -91,7 +91,27 @@ class PC_Profile {
         }
 
         // rows_affected = 0 quand les données sont identiques — on vérifie l'absence d'erreur SQL
-        return $wpdb->last_error === '';
+        $ok = $wpdb->last_error === '';
+
+        if ( $ok ) {
+            $this->notifier_si_complet( $user_id );
+        }
+        return $ok;
+    }
+
+    /**
+     * Déclenche pc_profile_completed si l'inscription est terminée (email vérifié,
+     * profil complet, règlement accepté). Appelé après chaque enregistrement du profil
+     * ou du règlement : les modifications ultérieures d'un profil complet sont
+     * ainsi aussi répercutées (PC_Fluent_CRM met à jour le contact).
+     */
+    private function notifier_si_complet( int $user_id ): void {
+        if ( $this->is_profile_complete( $user_id ) ) {
+            /**
+             * @param int $user_id
+             */
+            do_action( 'pc_profile_completed', $user_id );
+        }
     }
 
     /**
@@ -108,11 +128,16 @@ class PC_Profile {
         ];
 
         if ( $exists ) {
-            return (bool) $wpdb->update( $table, $data, [ 'user_id' => $user_id ] );
+            $ok = (bool) $wpdb->update( $table, $data, [ 'user_id' => $user_id ] );
+        } else {
+            $data['user_id'] = $user_id;
+            $ok = (bool) $wpdb->insert( $table, $data );
         }
 
-        $data['user_id'] = $user_id;
-        return (bool) $wpdb->insert( $table, $data );
+        if ( $ok ) {
+            $this->notifier_si_complet( $user_id );
+        }
+        return $ok;
     }
 
     // ──────────────────────────────────────────────────────────────────────
@@ -120,14 +145,18 @@ class PC_Profile {
     // ──────────────────────────────────────────────────────────────────────
 
     /**
-     * Vérifie si un profil est complet (tous champs obligatoires renseignés).
+     * Vérifie si le candidat a terminé son inscription : email vérifié,
+     * champs obligatoires renseignés et règlement accepté.
+     * Conditionne l'accès à l'espace candidat et le dépôt de photos.
      */
     public function is_profile_complete( int $user_id ): bool {
         $profile = $this->get_profile( $user_id );
         if ( ! $profile ) {
             return false;
         }
-        return (bool) $profile['profil_complet'] && (bool) $profile['reglement_accepte'];
+        return (bool) $profile['email_verifie']
+            && (bool) $profile['profil_complet']
+            && (bool) $profile['reglement_accepte'];
     }
 
     /**

@@ -638,6 +638,13 @@ class PC_Photos {
             wp_send_json_error( [ 'message' => __( 'Non autorisé.', PC_TEXT_DOMAIN ) ] );
         }
 
+        // Un candidat ne dépose qu'après email vérifié + profil complet + règlement accepté
+        // (le contrôle d'affichage de la galerie ne suffit pas : l'appel AJAX est direct).
+        $user_id = get_current_user_id();
+        if ( PC_Roles::is_candidat( $user_id ) && ! PC_Profile::get_instance()->is_profile_complete( $user_id ) ) {
+            wp_send_json_error( [ 'message' => __( 'Terminez votre inscription (email confirmé, profil complet, règlement accepté) avant de déposer des photos.', PC_TEXT_DOMAIN ) ] );
+        }
+
         if ( empty( $_FILES['photo'] ) ) {
             wp_send_json_error( [ 'message' => __( 'Aucun fichier reçu.', PC_TEXT_DOMAIN ) ] );
         }

@@ -29,8 +29,10 @@ class PC_Fluent_CRM {
         // Écoute des changements de statut photo
         add_action( 'pc_fluent_notify_statut', [ $this, 'on_statut_change' ], 10, 3 );
 
-        // Synchronisation à l'inscription d'un nouveau candidat
-        add_action( 'user_register', [ $this, 'on_user_register' ] );
+        // Ajout à la liste « Candidats » une fois l'email vérifié.
+        // (Pas sur user_register : ce hook se déclenche dans wp_create_user(),
+        // avant que PC_Registration n'attribue le rôle pc_candidat.)
+        add_action( 'pc_candidat_email_verifie', [ $this, 'on_email_verifie' ] );
 
         // Synchronisation à la complétion du profil
         add_action( 'pc_profile_completed', [ $this, 'on_profile_completed' ] );
@@ -120,16 +122,21 @@ class PC_Fluent_CRM {
     // ──────────────────────────────────────────────────────────────────────
 
     /**
-     * À l'inscription : sync contact + ajout liste candidats.
+     * Email vérifié : création/mise à jour du contact + ajout à la liste « Candidats ».
+     * Sans liste configurée, le contact est tout de même synchronisé.
      */
-    public function on_user_register( int $user_id ): void {
+    public function on_email_verifie( int $user_id ): void {
         $user = get_userdata( $user_id );
         if ( ! $user || ! in_array( PC_ROLE_CANDIDAT, (array) $user->roles, true ) ) {
             return;
         }
 
         $list_id = (int) PC_Settings::get( 'fluent_list_candidats', 0 );
-        $this->add_to_list( $user_id, $list_id );
+        if ( $list_id ) {
+            $this->add_to_list( $user_id, $list_id ); // inclut sync_contact()
+        } else {
+            $this->sync_contact( $user_id );
+        }
     }
 
     /**

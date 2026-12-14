@@ -38,6 +38,38 @@ class PC_Registration {
         // AJAX inscription
         add_action( 'wp_ajax_nopriv_pc_register', [ $this, 'ajax_register' ] );
 
+        // Refuser la connexion d'un candidat dont l'email n'est pas vérifié.
+        // Priorité 40 : après PC_Security::limiter_tentatives (30), donc uniquement
+        // quand le mot de passe est correct — aucune information sur l'existence du compte.
+        add_filter( 'authenticate', [ $this, 'bloquer_email_non_verifie' ], 40 );
+    }
+
+    /**
+     * Filtre authenticate : un candidat dont l'email n'est pas vérifié ne peut pas
+     * se connecter. Le lien de vérification lui est renvoyé (au plus une fois
+     * toutes les 15 minutes, pour ne pas spammer sa boîte ni le SMTP).
+     *
+     * @param WP_User|WP_Error|null $user
+     * @return WP_User|WP_Error|null
+     */
+    public function bloquer_email_non_verifie( $user ) {
+        if ( ! $user instanceof WP_User || ! in_array( PC_ROLE_CANDIDAT, (array) $user->roles, true ) ) {
+            return $user;
+        }
+        if ( self::get_etape( $user->ID ) !== 'email_non_verifie' ) {
+            return $user;
+        }
+
+        $cle_renvoi = 'pc_verif_renvoi_' . $user->ID;
+        if ( get_transient( $cle_renvoi ) ) {
+            $message = __( 'Votre adresse email n\'est pas encore confirmée. Un lien de confirmation vous a été envoyé il y a moins de 15 minutes : vérifiez votre boîte de réception (et vos courriers indésirables).', PC_TEXT_DOMAIN );
+        } else {
+            $this->envoyer_email_verification( $user->ID, $user->user_email );
+            set_transient( $cle_renvoi, 1, 15 * MINUTE_IN_SECONDS );
+            $message = __( 'Votre adresse email n\'est pas encore confirmée. Nous venons de vous renvoyer le lien de confirmation : cliquez dessus pour activer votre compte.', PC_TEXT_DOMAIN );
+        }
+
+        return new WP_Error( 'pc_email_non_verifie', $message );
     }
 
     // ──────────────────────────────────────────────────────────────────
@@ -97,13 +129,10 @@ class PC_Registration {
         // Incrémenter le compteur IP
         set_transient( $key, $nb + 1, DAY_IN_SECONDS );
 
-        // Envoyer l'email de vérification
+        // Envoyer l'email de vérification.
+        // Pas de contact Fluent CRM à ce stade : il est créé et ajouté à la liste
+        // « Candidats » une fois l'email vérifié (hook pc_candidat_email_verifie).
         $this->envoyer_email_verification( $user_id, $email );
-
-        // Sync Fluent CRM
-        if ( class_exists( 'PC_Fluent_CRM' ) ) {
-            PC_Fluent_CRM::get_instance()->sync_contact( $user_id );
-        }
 
         return [
             'success' => true,
@@ -213,6 +242,13 @@ class PC_Registration {
         } else {
             $wpdb->insert( $profiles, [ 'user_id' => $user_id, 'email_verifie' => 1 ] );
         }
+
+        /**
+         * Email du candidat vérifié (écouté par PC_Fluent_CRM : ajout à la liste « Candidats »).
+         *
+         * @param int $user_id
+         */
+        do_action( 'pc_candidat_email_verifie', $user_id );
 
         // Connecter l'utilisateur automatiquement
         wp_set_auth_cookie( $user_id, false );

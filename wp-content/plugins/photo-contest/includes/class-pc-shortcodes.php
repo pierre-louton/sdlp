@@ -111,7 +111,7 @@ class PC_Shortcodes {
             $caddy = PC_Payments::get_instance()->get_caddy( $user_id );
             $depot_actif_now = PC_Settings::is_depot_actif();
             wp_enqueue_style(  'pc-profile', PC_PLUGIN_URL . 'public/css/pc-profile.css', [], PC_VERSION . '.4' );
-            wp_enqueue_script( 'pc-profile', PC_PLUGIN_URL . 'public/js/pc-profile.js',  [], PC_VERSION . '.5', true );
+            wp_enqueue_script( 'pc-profile', PC_PLUGIN_URL . 'public/js/pc-profile.js',  [], PC_VERSION . '.6', true );
             wp_localize_script( 'pc-profile', 'pcProfileConfig', [
                 'ajaxUrl'        => admin_url( 'admin-ajax.php' ),
                 'nonceSave'      => wp_create_nonce( 'pc_profile_nonce' ),
@@ -143,7 +143,7 @@ class PC_Shortcodes {
         $depot_actif_now = PC_Settings::is_depot_actif();
 
         wp_enqueue_style(  'pc-profile', PC_PLUGIN_URL . 'public/css/pc-profile.css', [], PC_VERSION . '.4' );
-        wp_enqueue_script( 'pc-profile', PC_PLUGIN_URL . 'public/js/pc-profile.js',  [], PC_VERSION . '.5', true );
+        wp_enqueue_script( 'pc-profile', PC_PLUGIN_URL . 'public/js/pc-profile.js',  [], PC_VERSION . '.6', true );
         wp_localize_script( 'pc-profile', 'pcProfileConfig', [
             'ajaxUrl'        => admin_url( 'admin-ajax.php' ),
             'nonceSave'      => wp_create_nonce( 'pc_profile_nonce' ),
@@ -156,6 +156,7 @@ class PC_Shortcodes {
                 'errorPdfRequired'         => __( 'Veuillez d’abord télécharger le règlement.', PC_TEXT_DOMAIN ),
                 'envoiEnCours'             => __( 'Envoi…', PC_TEXT_DOMAIN ),
                 'erreurReseau'             => __( 'Erreur réseau. Réessayez.', PC_TEXT_DOMAIN ),
+                'erreur'                   => __( 'Une erreur est survenue.', PC_TEXT_DOMAIN ),
             ],
         ] );
 

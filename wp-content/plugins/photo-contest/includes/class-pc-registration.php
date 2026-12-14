@@ -277,8 +277,17 @@ class PC_Registration {
 
         $user_id = (int) $row['user_id'];
 
-        // Marquer le token comme utilisé
-        $wpdb->update( $table, [ 'used' => 1 ], [ 'id' => $row['id'] ] );
+        // Marquer le token comme utilisé, de façon atomique : si deux clics arrivent
+        // en même temps, un seul obtient used 0 → 1 ; l'autre est traité comme un lien déjà utilisé.
+        $consomme = $wpdb->query( $wpdb->prepare(
+            "UPDATE {$table} SET used = 1 WHERE id = %d AND used = 0",
+            (int) $row['id']
+        ) );
+        if ( ! $consomme ) {
+            $login_slug = PC_Settings::get( 'login_slug', 'connexion' );
+            wp_safe_redirect( add_query_arg( 'pc_verify_error', '1', home_url( '/' . $login_slug . '/' ) ) );
+            exit;
+        }
 
         // Marquer l'email comme vérifié
         $profiles = PC_Database::table( PC_Database::TABLE_PROFILES );
@@ -294,7 +303,9 @@ class PC_Registration {
         // requête se termine par exit avant init, or Fluent CRM n'attache ses déclencheurs
         // d'automation que sur init. Le cron les exécute dans une requête complète.
         $planifie = wp_schedule_single_event( time(), self::CRON_EMAIL_VERIFIE, [ $user_id ], true );
-        if ( is_wp_error( $planifie ) ) {
+        // duplicate_event = déjà planifié dans les 10 dernières minutes (double clic,
+        // préchargement du lien par un antivirus de messagerie) : cas normal, rien à signaler.
+        if ( is_wp_error( $planifie ) && $planifie->get_error_code() !== 'duplicate_event' ) {
             error_log( 'PC_Registration::handle_verify_email : planification impossible pour l\'utilisateur ' . $user_id . ' : ' . $planifie->get_error_message() );
         }
 
@@ -331,9 +342,10 @@ class PC_Registration {
 
         // Compte historique dont le profil et le règlement étaient déjà faits :
         // la vérification de l'email est la dernière étape, l'inscription est terminée.
+        // Si le cron passe en retard, le candidat a pu terminer entre-temps : le marqueur
+        // de PC_Profile::marquer_inscription_terminee() évite alors un second déclenchement.
         if ( self::get_etape( $user_id ) === 'complet' ) {
-            /** Voir PC_Profile::save_profile(). */
-            do_action( 'pc_profile_completed', $user_id );
+            PC_Profile::get_instance()->marquer_inscription_terminee( $user_id );
         }
     }
 

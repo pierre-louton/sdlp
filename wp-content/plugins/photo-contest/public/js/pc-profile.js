@@ -126,9 +126,9 @@
       })
         .then(r => r.json())
         .then(res => {
-          afficherMsg(msgRenvoi, res.success ? 'succes' : 'erreur', res.data?.message || 'Erreur.');
+          afficherMsg(msgRenvoi, res.success ? 'succes' : 'erreur', res.data?.message || I18N.erreur || 'Erreur.');
           btnRenvoi.textContent = libelle;
-          // Après un envoi réussi, le serveur refuse tout renvoi pendant 15 min : on laisse le bouton désactivé.
+          // Après un envoi réussi, le serveur refuse tout renvoi pendant son délai : on laisse le bouton désactivé.
           if (!res.success) btnRenvoi.disabled = false;
         })
         .catch(() => {

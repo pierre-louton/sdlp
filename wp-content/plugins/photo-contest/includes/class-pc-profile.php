@@ -118,14 +118,29 @@ class PC_Profile {
         do_action( 'pc_profile_updated', $user_id );
 
         if ( ! $etait_complet && $this->is_profile_complete( $user_id ) ) {
-            /**
-             * Inscription terminée : déclenché une seule fois par candidat
-             * (ici, ou par PC_Registration::traiter_email_verifie() pour un compte historique).
-             *
-             * @param int $user_id
-             */
-            do_action( 'pc_profile_completed', $user_id );
+            $this->marquer_inscription_terminee( $user_id );
         }
+    }
+
+    /**
+     * Déclenche pc_profile_completed au plus une fois par candidat.
+     * Le marqueur user meta pc_inscription_terminee protège contre un second
+     * déclenchement : cron de vérification d'email en retard
+     * (PC_Registration::traiter_email_verifie()) ou deux enregistrements simultanés.
+     */
+    public function marquer_inscription_terminee( int $user_id ): void {
+        // add_user_meta( unique = true ) renvoie false si le marqueur existe déjà
+        if ( ! add_user_meta( $user_id, 'pc_inscription_terminee', time(), true ) ) {
+            return;
+        }
+
+        /**
+         * Inscription terminée (email vérifié, profil complet, règlement accepté).
+         * Déclenché une seule fois par candidat.
+         *
+         * @param int $user_id
+         */
+        do_action( 'pc_profile_completed', $user_id );
     }
 
     /**

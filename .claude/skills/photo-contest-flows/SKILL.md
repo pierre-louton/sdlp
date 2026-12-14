@@ -68,7 +68,7 @@ Ce skill décrit le fonctionnement attendu de chaque module. Il sert de référe
 │     → vue anonymisée (pas de nom du photographe)                │
 │     → vote R/X par juré (avec commentaire optionnel)            │
 │     → premier vote : "en_examen"                                │
-│     → règle de décision : unanimité / majorité / quorum         │
+│     → règle réglable : majorité (défaut) / unanimité / quorum   │
 │     → transition automatique vers "retenue" ou "refusee"        │
 └────────────────────────────┬────────────────────────────────────┘
                              ↓
@@ -100,9 +100,19 @@ Cinq statuts, libellés dans la constante `PC_STATUTS_PHOTO` (`photo-contest.php
 |--------|-------------|-------|
 | `en_attente` | Dépôt par le candidat | Présentée au jury **seulement si payée** ; supprimable par le candidat |
 | `en_examen` | Premier vote d'un juré (`PC_Jury::voter`) | Délibération en cours |
-| `retenue` | Délibération close (`PC_Jury::deliberer`, règle unanimité / majorité / quorum) | Passe `au_catalogue` à la clôture |
+| `retenue` | Délibération close (`PC_Jury::deliberer`, règle ci-dessous) | Passe `au_catalogue` à la clôture |
 | `refusee` | Délibération close, **ou** clôture du jury pour toute photo encore `en_attente` / `en_examen` (non payée ou non départagée) | Supprimable par le candidat ; listée « non retenue » dans l'e-mail de résultats si elle était payée |
 | `au_catalogue` | Clôture du jury (`PC_Payments::execute_cloture`) ; `PC_Catalogue` crée l'entrée `wp_pc_catalogue_items` | Composition et exports du catalogue |
+
+**Règle de délibération** (`Photo Contest > Paramètres`, section « Délibération du jury » ; `regle_deliberation`, liste `PC_Jury::REGLES`, valeur inconnue traitée comme `majorite`) :
+
+| Règle | Délibération close quand… | Décision |
+|-------|---------------------------|----------|
+| `majorite` (défaut) | tous les comptes `jurymembre` ont voté | `retenue` si nb « retenue » ≥ nb « refusee » (égalité = retenue) |
+| `unanimite` | tous les comptes `jurymembre` ont voté | `retenue` seulement si aucun « refusee » |
+| `quorum` | le nombre de votes atteint `jury_quorum` (1 à 50, défaut 3) | comme `majorite` |
+
+Avec `majorite` et `unanimite`, un juré qui ne vote pas bloque la photo (refusée à la clôture) ; un compte `jurymembre` inactif compte aussi. Changer la règle n’agit qu’au vote suivant sur les photos encore en délibération. Avant décembre 2026, la règle n’était pas réglable et `unanimite` (valeur par défaut) se comportait comme `majorite`.
 
 **Le paiement est un champ à part** : `wp_pc_payments.statut_paiement` (`en_attente` à la création du panier, `paiement_recu` par le webhook Stripe, `echoue`, `rembourse`). Le webhook ne touche **jamais** `wp_pc_photos.statut`. Une photo est « payée » s'il existe pour elle une ligne `paiement_recu` (`PC_Payments::photo_est_payee()`).
 

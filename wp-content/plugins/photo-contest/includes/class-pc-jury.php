@@ -7,6 +7,9 @@ defined( 'ABSPATH' ) || exit;
  */
 class PC_Jury {
 
+    /** Règles de délibération réglables dans Photo Contest > Paramètres. */
+    public const REGLES = [ 'majorite', 'unanimite', 'quorum' ];
+
     private static ?self $instance = null;
 
     public static function get_instance(): self {
@@ -107,7 +110,8 @@ class PC_Jury {
     public function deliberer( int $photo_id ): array {
         global $wpdb;
         $tv     = PC_Database::table( PC_Database::TABLE_VOTES );
-        $regle  = PC_Settings::get( 'regle_deliberation', 'unanimite' );
+        $regle  = PC_Settings::get( 'regle_deliberation', 'majorite' );
+        if ( ! in_array( $regle, self::REGLES, true ) ) $regle = 'majorite';
         $nb_jur = $this->compter_jurys_actifs();
 
         $votes = $wpdb->get_results(
@@ -122,16 +126,21 @@ class PC_Jury {
             $nb_total += (int) $v['nb'];
         }
 
+        // majorite / unanimite : la délibération se clôt quand tous les jurés (rôle jurymembre) ont voté ;
+        // quorum : dès que le nombre de votes atteint jury_quorum (au moins 1).
         $clore = match( $regle ) {
-            'unanimite' => $nb_jur > 0 && $nb_total >= $nb_jur,
-            'majorite'  => $nb_jur > 0 && $nb_total >= $nb_jur,
-            'quorum'    => $nb_total >= (int) PC_Settings::get( 'jury_quorum', 3 ),
-            default     => false,
+            'quorum' => $nb_total >= max( 1, (int) PC_Settings::get( 'jury_quorum', 3 ) ),
+            default  => $nb_jur > 0 && $nb_total >= $nb_jur,
         };
 
         if ( ! $clore ) return [];
 
-        $nouveau = $nb_retenu >= $nb_refuse ? 'retenue' : 'refusee';
+        // unanimite : retenue seulement si aucun « refusee » ;
+        // majorite / quorum : retenue si au moins autant de « retenue » que de « refusee » (égalité = retenue).
+        $nouveau = match( $regle ) {
+            'unanimite' => $nb_refuse === 0 && $nb_retenu > 0 ? 'retenue' : 'refusee',
+            default     => $nb_retenu >= $nb_refuse ? 'retenue' : 'refusee',
+        };
         PC_Photos::get_instance()->update_statut( $photo_id, $nouveau );
 
         // La photo reste en « retenue » jusqu'à la clôture admin (PC_Payments::execute_cloture),

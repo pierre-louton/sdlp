@@ -67,6 +67,10 @@ class PC_Settings {
         'jury_actif'                => false,
         'catalogue_actif'           => false,
 
+        // Délibération du jury (voir PC_Jury::deliberer)
+        'regle_deliberation'        => 'majorite', // majorite | unanimite | quorum
+        'jury_quorum'               => 3,          // nombre de votes pour la règle quorum
+
         // Sécurité
         'login_slug'                => 'connexion',  // URL custom : /connexion/
         'login_max_attempts'        => 5,

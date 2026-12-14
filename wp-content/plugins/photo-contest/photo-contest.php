@@ -155,6 +155,11 @@ register_uninstall_hook( __FILE__, 'pc_uninstall' );
  */
 function pc_maybe_create_pages(): void {
     $pages = [
+        'pc_page_inscription' => [
+            'title'     => __( 'Inscription', PC_TEXT_DOMAIN ),
+            'shortcode' => '[photo_contest_inscription]',
+            'slug'      => 'inscription-photographe',
+        ],
         'pc_page_espace_candidat' => [
             'title'     => __( 'Mon espace candidat', PC_TEXT_DOMAIN ),
             'shortcode' => '[photo_contest_gallery]',
@@ -178,8 +183,19 @@ function pc_maybe_create_pages(): void {
             continue; // page déjà créée
         }
 
+        // Page existante au slug attendu (ex. /inscription-photographe/ créée à la main) :
+        // on la référence au lieu de créer un doublon. Son contenu n'est pas modifié.
+        if ( ! empty( $page['slug'] ) ) {
+            $existante = get_page_by_path( $page['slug'] );
+            if ( $existante ) {
+                update_option( $option_key, $existante->ID );
+                continue;
+            }
+        }
+
         $page_id = wp_insert_post( [
             'post_title'   => $page['title'],
+            'post_name'    => $page['slug'] ?? '',
             'post_content' => $page['shortcode'],
             'post_status'  => 'publish',
             'post_type'    => 'page',

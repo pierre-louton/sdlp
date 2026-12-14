@@ -41,6 +41,10 @@ class PC_Registration {
         // sur plugins_loaded sans priorité = 10) mais AVANT que 'init' ne démarre.
         add_action( 'plugins_loaded',     [ $this, 'handle_verify_email' ], 20 );
 
+        // Page d'inscription publique : redirection du candidat connecté et en-têtes anti-cache.
+        // Même contrainte qu'handle_verify_email (headers) : plugins_loaded 20.
+        add_action( 'plugins_loaded',     [ $this, 'preparer_page_inscription' ], 20 );
+
         // AJAX inscription
         add_action( 'wp_ajax_nopriv_pc_register', [ $this, 'ajax_register' ] );
 
@@ -109,6 +113,65 @@ class PC_Registration {
             ),
             default       => __( 'L\'envoi du lien de confirmation a échoué. Réessayez dans quelques minutes ou contactez l\'organisation.', PC_TEXT_DOMAIN ),
         };
+    }
+
+    // ──────────────────────────────────────────────────────────────────
+    // Page d'inscription publique (option pc_page_inscription)
+    // ──────────────────────────────────────────────────────────────────
+
+    /**
+     * Sur la page d'inscription ([photo_contest_inscription]) :
+     *  - candidat déjà connecté → redirection vers son profil ;
+     *  - visiteur → en-têtes anti-cache : la page contient un nonce, une copie mise en
+     *    cache (Nginx / AccelerateWP) le servirait expiré et l'inscription échouerait.
+     *
+     * Tourne sur plugins_loaded 20 : la requête n'est pas encore analysée, la page
+     * est reconnue par son chemin (ou ?page_id=).
+     */
+    public function preparer_page_inscription(): void {
+        if ( ! $this->est_page_inscription() ) {
+            return;
+        }
+
+        if ( is_user_logged_in() ) {
+            if ( ! PC_Roles::is_candidat() ) {
+                return; // admin / jury : le shortcode affiche un aperçu ou un message
+            }
+            while ( ob_get_level() > 0 ) {
+                ob_end_clean();
+            }
+            // URL construite sans get_permalink() (voir handle_verify_email)
+            $profil_id = (int) get_option( 'pc_page_profil' );
+            wp_safe_redirect( $profil_id ? home_url( '/?page_id=' . $profil_id ) : home_url( '/' ) );
+            exit;
+        }
+
+        if ( ! defined( 'DONOTCACHEPAGE' ) ) {
+            define( 'DONOTCACHEPAGE', true ); // plugins de cache WordPress
+        }
+        nocache_headers();                     // cache HTTP / Nginx
+    }
+
+    /**
+     * La requête courante vise-t-elle la page d'inscription ?
+     */
+    private function est_page_inscription(): bool {
+        $page_id = (int) get_option( 'pc_page_inscription' );
+        if ( ! $page_id || ( defined( 'DOING_AJAX' ) && DOING_AJAX ) || is_admin() ) {
+            return false;
+        }
+
+        if ( isset( $_GET['page_id'] ) && absint( $_GET['page_id'] ) === $page_id ) {
+            return true;
+        }
+
+        $chemin = trim( (string) parse_url( $_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH ), '/' );
+        $base   = trim( (string) parse_url( home_url( '/' ), PHP_URL_PATH ), '/' );
+        if ( $base !== '' && str_starts_with( $chemin . '/', $base . '/' ) ) {
+            $chemin = trim( substr( $chemin, strlen( $base ) ), '/' );
+        }
+
+        return $chemin !== '' && rawurldecode( $chemin ) === get_page_uri( $page_id );
     }
 
     // ──────────────────────────────────────────────────────────────────

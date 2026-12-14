@@ -34,8 +34,8 @@ class PC_Fluent_CRM {
         // avant que PC_Registration n'attribue le rôle pc_candidat.)
         add_action( 'pc_candidat_email_verifie', [ $this, 'on_email_verifie' ] );
 
-        // Synchronisation à la complétion du profil
-        add_action( 'pc_profile_completed', [ $this, 'on_profile_completed' ] );
+        // Synchronisation à chaque enregistrement du profil ou du règlement
+        add_action( 'pc_profile_updated', [ $this, 'on_profile_updated' ] );
 
         // Paiement panier reçu (webhook Stripe) : tag payé + automation de confirmation
         add_action( 'pc_paiement_panier_recu', [ $this, 'on_paiement_panier_recu' ], 10, 2 );
@@ -124,6 +124,7 @@ class PC_Fluent_CRM {
     /**
      * Email vérifié : création/mise à jour du contact + ajout à la liste « Candidats ».
      * Sans liste configurée, le contact est tout de même synchronisé.
+     * Appelé par le cron PC_Registration::CRON_EMAIL_VERIFIE (requête complète, après init).
      */
     public function on_email_verifie( int $user_id ): void {
         $user = get_userdata( $user_id );
@@ -131,19 +132,28 @@ class PC_Fluent_CRM {
             return;
         }
 
-        $list_id = (int) PC_Settings::get( 'fluent_list_candidats', 0 );
-        if ( $list_id ) {
-            $this->add_to_list( $user_id, $list_id ); // inclut sync_contact()
-        } else {
-            $this->sync_contact( $user_id );
+        try {
+            $list_id = (int) PC_Settings::get( 'fluent_list_candidats', 0 );
+            if ( $list_id ) {
+                $this->add_to_list( $user_id, $list_id ); // inclut sync_contact()
+            } else {
+                $this->sync_contact( $user_id );
+            }
+        } catch ( \Throwable $e ) {
+            error_log( 'PC_Fluent_CRM::on_email_verifie error: ' . $e->getMessage() );
         }
     }
 
     /**
-     * À la complétion du profil : mise à jour des données de contact.
+     * Profil ou règlement enregistré : mise à jour des données de contact.
+     * Une erreur Fluent CRM ne doit pas faire échouer l'enregistrement (réponse AJAX).
      */
-    public function on_profile_completed( int $user_id ): void {
-        $this->sync_contact( $user_id );
+    public function on_profile_updated( int $user_id ): void {
+        try {
+            $this->sync_contact( $user_id );
+        } catch ( \Throwable $e ) {
+            error_log( 'PC_Fluent_CRM::on_profile_updated error: ' . $e->getMessage() );
+        }
     }
 
     /**

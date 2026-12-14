@@ -105,6 +105,40 @@
     });
   }
 
+  // ── Renvoi du lien de confirmation (email non vérifié) ───────────
+  const btnRenvoi = document.getElementById('pcp-btn-renvoi-verif');
+  const msgRenvoi = document.getElementById('pcp-renvoi-verif-msg');
+
+  if (btnRenvoi) {
+    btnRenvoi.addEventListener('click', () => {
+      const libelle = btnRenvoi.textContent;
+      btnRenvoi.disabled = true;
+      btnRenvoi.textContent = I18N.envoiEnCours || 'Envoi…';
+
+      fetch(CFG.ajaxUrl, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          action: 'pc_renvoyer_verification',
+          nonce:  CFG.nonceRenvoi,
+        }),
+      })
+        .then(r => r.json())
+        .then(res => {
+          afficherMsg(msgRenvoi, res.success ? 'succes' : 'erreur', res.data?.message || 'Erreur.');
+          btnRenvoi.textContent = libelle;
+          // Après un envoi réussi, le serveur refuse tout renvoi pendant 15 min : on laisse le bouton désactivé.
+          if (!res.success) btnRenvoi.disabled = false;
+        })
+        .catch(() => {
+          afficherMsg(msgRenvoi, 'erreur', I18N.erreurReseau || 'Erreur réseau.');
+          btnRenvoi.textContent = libelle;
+          btnRenvoi.disabled = false;
+        });
+    });
+  }
+
   // ── Caddy : paiement des photos ──────────────────────────────────
   var btnCaddy = document.getElementById('pcp-btn-caddy');
   if (btnCaddy) {

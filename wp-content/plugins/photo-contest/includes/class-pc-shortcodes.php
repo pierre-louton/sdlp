@@ -111,7 +111,7 @@ class PC_Shortcodes {
             $caddy = PC_Payments::get_instance()->get_caddy( $user_id );
             $depot_actif_now = PC_Settings::is_depot_actif();
             wp_enqueue_style(  'pc-profile', PC_PLUGIN_URL . 'public/css/pc-profile.css', [], PC_VERSION . '.4' );
-            wp_enqueue_script( 'pc-profile', PC_PLUGIN_URL . 'public/js/pc-profile.js',  [], PC_VERSION . '.4', true );
+            wp_enqueue_script( 'pc-profile', PC_PLUGIN_URL . 'public/js/pc-profile.js',  [], PC_VERSION . '.5', true );
             wp_localize_script( 'pc-profile', 'pcProfileConfig', [
                 'ajaxUrl'        => admin_url( 'admin-ajax.php' ),
                 'nonceSave'      => wp_create_nonce( 'pc_profile_nonce' ),
@@ -143,16 +143,19 @@ class PC_Shortcodes {
         $depot_actif_now = PC_Settings::is_depot_actif();
 
         wp_enqueue_style(  'pc-profile', PC_PLUGIN_URL . 'public/css/pc-profile.css', [], PC_VERSION . '.4' );
-        wp_enqueue_script( 'pc-profile', PC_PLUGIN_URL . 'public/js/pc-profile.js',  [], PC_VERSION . '.4', true );
+        wp_enqueue_script( 'pc-profile', PC_PLUGIN_URL . 'public/js/pc-profile.js',  [], PC_VERSION . '.5', true );
         wp_localize_script( 'pc-profile', 'pcProfileConfig', [
             'ajaxUrl'        => admin_url( 'admin-ajax.php' ),
             'nonceSave'      => wp_create_nonce( 'pc_profile_nonce' ),
             'nonceReglement' => wp_create_nonce( 'pc_reglement_nonce' ),
+            'nonceRenvoi'    => wp_create_nonce( 'pc_renvoi_verif_nonce' ),
             'etape'          => $etape,
             'i18n'           => [
                 'reglementLabelDownloaded' => __( 'J’ai téléchargé, lu et j’accepte le règlement du concours', PC_TEXT_DOMAIN ),
                 'pdfDownloadedBtn'         => __( '✓ Téléchargé', PC_TEXT_DOMAIN ),
                 'errorPdfRequired'         => __( 'Veuillez d’abord télécharger le règlement.', PC_TEXT_DOMAIN ),
+                'envoiEnCours'             => __( 'Envoi…', PC_TEXT_DOMAIN ),
+                'erreurReseau'             => __( 'Erreur réseau. Réessayez.', PC_TEXT_DOMAIN ),
             ],
         ] );
 

@@ -58,6 +58,22 @@ $has_pdf    = ! empty( $reglement_url );
       </div>
     <?php endif; ?>
 
+    <?php if ( $etape === 'email_non_verifie' ) : ?>
+      <div class="pcp-notice pcp-notice--info" id="pcp-verif-notice">
+        <p>
+          <?php printf(
+            /* translators: %s : adresse email du candidat */
+            esc_html__( 'Confirmez votre adresse email (%s) pour terminer votre inscription : cliquez sur le lien que nous vous avons envoyé. Pensez à vérifier vos courriers indésirables.', PC_TEXT_DOMAIN ),
+            '<strong>' . esc_html( $user->user_email ) . '</strong>'
+          ); ?>
+        </p>
+        <button class="pcp-btn pcp-btn--outline" type="button" id="pcp-btn-renvoi-verif">
+          <?php esc_html_e( 'Renvoyer le lien de confirmation', PC_TEXT_DOMAIN ); ?>
+        </button>
+        <div id="pcp-renvoi-verif-msg"></div>
+      </div>
+    <?php endif; ?>
+
     <!-- ── Étape 1 : Profil ──────────────────────────────────────── -->
     <section class="pcp-section">
       <h2 class="pcp-section__titre"><?php esc_html_e( 'Informations personnelles', PC_TEXT_DOMAIN ); ?></h2>

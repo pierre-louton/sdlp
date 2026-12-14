@@ -651,7 +651,7 @@ class PC_Photos {
 
         $category_id = isset( $_POST['category_id'] ) ? absint( $_POST['category_id'] ) : 0;
 
-        $result = $this->upload_photo( get_current_user_id(), $_FILES['photo'], $category_id );
+        $result = $this->upload_photo( $user_id, $_FILES['photo'], $category_id );
 
         if ( $result['success'] ) {
             wp_send_json_success( $result );

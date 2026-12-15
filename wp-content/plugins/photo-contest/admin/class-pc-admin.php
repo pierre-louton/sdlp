@@ -59,7 +59,7 @@ class PC_Admin {
             'reglement_url'          => __( 'URL du règlement PDF (depuis Médias WP)', PC_TEXT_DOMAIN ),
             'edition'                => __( 'Édition', PC_TEXT_DOMAIN ),
             'quota_photos'           => __( 'Quota max photos par catégorie (par candidat)', PC_TEXT_DOMAIN ),
-            'montant_participation_cts' => __( 'Montant par photo retenue (centimes)', PC_TEXT_DOMAIN ),
+            'montant_participation_cts' => __( 'Montant par photo déposée (centimes, 200 = 2,00 €)', PC_TEXT_DOMAIN ),
             'devise'                 => __( 'Devise (ex: EUR)', PC_TEXT_DOMAIN ),
             'stripe_publishable_key' => __( 'Stripe — Clé publique (pk_...)', PC_TEXT_DOMAIN ),
             'stripe_secret_key'      => __( 'Stripe — Clé secrète (sk_...)', PC_TEXT_DOMAIN ),

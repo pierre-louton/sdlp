@@ -38,7 +38,7 @@ Reconstruit après un crash disque.
 | WP-CLI | `C:\wp-cli\wp.bat` — utilisable depuis PowerShell (pas dans le PATH de Git Bash) |
 | Racine des sites | `C:\www` |
 | Site | `C:\www\sdlp` → **https://localhost/sdlp** |
-| Base | `sdpc`, préfixe `wp_` (importée depuis un dump de prod) |
+| Base | `sdpc`, préfixe `wp_` (importée depuis un dump de prod plus ancien : voir « Base locale ≠ prod ») |
 | Sauvegardes | `C:\www\sdlp-backups\` (dumps SQL + zips de plugins, à faire avant toute opération risquée) |
 | E-mails | **Aucun e-mail ne part en local** : le mu-plugin `pc-local-mail-catcher.php` (actif seulement si `WP_ENVIRONMENT_TYPE` = `local`, défini dans `wp-config.php`) enregistre chaque e-mail en `.eml` dans `wp-content/pc-mails-local/` (+ `journal.log`). Inactif en prod. |
 | Dépôt git | `C:\www\sdlp` lui-même (`origin` = `https://github.com/pierre-louton/sdlp.git`, identifiants dans Git Credential Manager) |
@@ -129,6 +129,8 @@ clôture du jury (admin, PC_Payments::execute_cloture) :
   retenue → au_catalogue (+ entrée wp_pc_catalogue_items)
 ```
 
+**Tarif** : prix fixe par photo déposée, réglé dans l'admin (`montant_participation_cts`, en centimes) : **2 € (`200`) en 2026**. **Règle du jury** : le club a retenu **« Majorité »** pour 2026 (`regle_deliberation = majorite`).
+
 Les transitions sont automatiques : le jury produit `retenue` / `refusee`, la clôture fait le reste. Un candidat ne peut supprimer qu'une photo `en_attente` ou `refusee`. Les e-mails aux candidats (paiement reçu, relances J-10/J-5 des photos non réglées, résultats à la clôture) sont envoyés par `PC_Mailer`, voir `skills/photo-contest-flows/SKILL.md`.
 
 ## Conventions de code — règles strictes
@@ -148,6 +150,12 @@ Ces problèmes ont été rencontrés et résolus. Ne pas refaire les mêmes erre
 
 ### Hooks Elementor (CRITIQUE)
 Elementor démarre un output buffer sur `init` qui empêche tout `wp_set_auth_cookie()`, `wp_safe_redirect()` ou `header()` ultérieur. **Toute action nécessitant d'envoyer des headers doit s'exécuter sur `plugins_loaded` priorité 20** (après `pc_load_plugin` qui crée les instances, mais avant `init`). Voir `skills/elementor-gotchas/SKILL.md`.
+
+### Base locale ≠ prod
+La base locale `sdpc` vient d'un dump de prod **plus ancien** que la prod actuelle, et les tests l'ont modifiée. **Ne jamais déduire l'état de la prod des réglages locaux** (en décembre 2026, le local avait un tarif à 1500 alors que la prod était déjà à 200). Pour connaître la prod, lire le dernier dump de prod rangé dans `C:\www\sdlp-backups\` (`prod-AAAAMMJJ-*.sql`, qui contient des données personnelles et des secrets : ne jamais le mettre dans le dépôt), ou lancer `wp option get pc_settings` en SSH.
+
+### Mode Stripe = les clés
+Le réglage `stripe_mode` n'est lu nulle part dans le code : seules les clés (`sk_live_` / `sk_test_`) décident du mode. Le secret du webhook doit correspondre au même mode, sinon chaque webhook est rejeté et aucun paiement n'est enregistré.
 
 ### Timezone MySQL ≠ PHP
 Un décalage de fuseau entre MySQL (UTC) et PHP (heure locale) fait échouer les comparaisons SQL `expires_at > NOW()`. L'environnement local actuel est aligné (MariaDB et PHP en Europe/Paris), mais rien ne garantit qu'il en soit de même en prod (O2Switch). **Toujours faire les comparaisons de dates côté PHP** avec `strtotime()` + `time()`.

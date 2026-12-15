@@ -30,7 +30,7 @@ class PC_Settings {
         'ratio_autorises'           => ['3_2', '2_3'],
 
         // Paiement
-        'montant_participation_cts' => 1500,       // en centimes (15,00 €)
+        'montant_participation_cts' => 200,        // en centimes (2,00 € par photo déposée)
         'devise'                    => 'EUR',
         'methode_paiement'          => 'stripe',   // stripe | fluent_forms | woocommerce
 
@@ -236,7 +236,7 @@ class PC_Settings {
     }
 
     /**
-     * Retourne le montant de participation formaté (ex : "15,00 €").
+     * Retourne le montant de participation formaté (ex : "2,00 €").
      */
     public static function montant_formate(): string {
         $centimes = (int) self::get( 'montant_participation_cts', 0 );

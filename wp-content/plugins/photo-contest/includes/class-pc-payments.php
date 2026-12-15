@@ -339,7 +339,7 @@ class PC_Payments {
         global $wpdb;
         $photos_t   = PC_Database::table( PC_Database::TABLE_PHOTOS );
         $payments_t = PC_Database::table( PC_Database::TABLE_PAYMENTS );
-        $prix       = (int) PC_Settings::get( 'montant_participation_cts', 1500 );
+        $prix       = (int) PC_Settings::get( 'montant_participation_cts', 200 );
 
         $nb_payees = (int) $wpdb->get_var( $wpdb->prepare(
             "SELECT COUNT(*) FROM {$photos_t} p
@@ -375,7 +375,7 @@ class PC_Payments {
         global $wpdb;
         $photos_t   = PC_Database::table( PC_Database::TABLE_PHOTOS );
         $payments_t = PC_Database::table( PC_Database::TABLE_PAYMENTS );
-        $prix       = (int) PC_Settings::get( 'montant_participation_cts', 1500 );
+        $prix       = (int) PC_Settings::get( 'montant_participation_cts', 200 );
         $devise     = strtoupper( (string) PC_Settings::get( 'devise', 'EUR' ) );
 
         $photo_ids = $wpdb->get_col( $wpdb->prepare(

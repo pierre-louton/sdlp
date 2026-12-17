@@ -9,8 +9,11 @@ Mise en production des PR suivantes, fusionnées dans `main` en décembre 2026, 
 - [#13](https://github.com/pierre-louton/sdlp/pull/13) — E-mails aux candidats envoyés par le plugin (paiement reçu, relances J-10 / J-5, résultats du jury), file d'envoi par lots
 - [#15](https://github.com/pierre-louton/sdlp/pull/15) — Lien de l'e-mail de relance vers le panier du profil
 - [#18](https://github.com/pierre-louton/sdlp/pull/18) — Règle de délibération du jury réglable dans wp-admin (majorité, unanimité, quorum)
+- [#22](https://github.com/pierre-louton/sdlp/pull/22) — Webhook Stripe : il n'était jamais traité (aucun paiement enregistré)
 
-> **À faire en premier, même sans déployer :** supprimer en prod les soumissions du formulaire Fluent Forms « Inscription photographe ». Elles contiennent des mots de passe en clair (phase 2).
+> **À faire en premier, même sans déployer :** supprimer en prod les soumissions des formulaires Fluent Forms « Inscription photographe » (n° 4) et « Modification-profil » (n° 5). Elles contiennent des mots de passe en clair (phase 2).
+
+> **Site distant en préproduction (décembre 2026).** Pour l'instant, le site distant reste en mode test pour accueillir des testeurs : la mise à jour d'aujourd'hui suit [`mise-a-jour-preprod-2026-12.md`](mise-a-jour-preprod-2026-12.md). Si ce guide a déjà été appliqué, le code, la migration, la page d'inscription et la suppression des soumissions sont faits : à l'ouverture réelle, il restera surtout les clés Stripe live, les dates, la case « Forcer l'ouverture du jury » à décocher et la correction des contacts Fluent CRM (phases 3 et 5).
 
 Cocher les étapes dans l'ordre. Les commandes se lancent en SSH, à la racine WordPress de la prod. Une version interactive de cette checklist (commandes préremplies, progression mémorisée) existe aussi sur claude.ai.
 
@@ -21,7 +24,7 @@ Cocher les étapes dans l'ordre. Les commandes se lancent en SSH, à la racine W
 ```bash
 SITE="https://adresse-du-site"     # sans / final
 P="wp_"                            # préfixe des tables, donné par : wp db prefix
-FORM=4                             # ID du formulaire Fluent Forms « Inscription photographe » (4 en local)
+FORMS="4, 5"                       # ID des formulaires Fluent Forms « Inscription photographe » et « Modification-profil »
 PAGE=77                            # ID de la page inscription-photographe (77 en local)
 MAIL="adresse-de-test@exemple.fr"  # boîte de test que tu consultes : la prod envoie de vrais e-mails
 LC=0                               # ID de la liste Fluent CRM « Candidats » (à compléter en phase 3)
@@ -37,10 +40,14 @@ Rien ne change encore en prod. On note l'état de départ et on garde de quoi re
   wp core version
   wp db prefix
   ```
-- [ ] **Noter l'état de départ du plugin.** Attendu : actif, version et schéma `2.1.0`. Si le schéma n'est pas en 2.1.0, la prod n'a pas encore reçu la 2.1.0 : dérouler aussi [`superpowers/validation-2.1.0.md`](superpowers/validation-2.1.0.md).
+- [ ] **Noter l'état de départ du plugin.** Le dump du 13/12/2026 montre un code de début juin 2026 et un schéma en **`2.0.0`** : la migration 2.1.0 tournera au déploiement (phase 4). Si le schéma affiche déjà `2.1.0`, le guide de préproduction a été appliqué.
   ```bash
   wp plugin get photo-contest --fields=status,version
   wp option get pc_db_version
+  ```
+- [ ] **Vérifier l'index unique des photos** *(bloquant si le schéma est en 2.0.0)*. La migration 2.1.0 contient une étape qui supprime les photos en double, **fichiers compris**. Elle ne trouve rien si l'index `unique_user_hash` existe déjà (c'est le cas dans le dump du 13/12). La commande doit renvoyer une ligne ; sinon, ne pas déployer avant d'avoir compté les doublons.
+  ```bash
+  wp db query "SHOW INDEX FROM ${P}pc_photos WHERE Key_name = 'unique_user_hash'"
   ```
 - [ ] **Sauvegarder la base** *(bloquant)*. Hors de `public_html` : le dump contient les données personnelles des candidats.
   ```bash
@@ -57,10 +64,10 @@ Rien ne change encore en prod. On note l'état de départ et on garde de quoi re
 
 Indépendant du déploiement : à faire tout de suite.
 
-- [ ] **Supprimer les soumissions du formulaire « Inscription photographe »** *(urgent)*. Ce formulaire ne créait aucun compte, mais stockait les mots de passe saisis **en clair** (34 en local, venant de 2 adresses internes). Dans wp-admin : Fluent Forms → Entries → « Inscription photographe » → tout sélectionner → supprimer. Le formulaire lui-même peut rester. Contrôle : le compteur doit afficher `0`.
+- [ ] **Supprimer les soumissions des formulaires « Inscription photographe » (n° 4) et « Modification-profil » (n° 5)** *(urgent)*. Ces formulaires ne créaient aucun compte, mais stockaient les mots de passe saisis **en clair** (dump du 13/12/2026 : 16 soumissions pour le n° 4, 11 pour le n° 5, venant d'adresses internes). Dans wp-admin : Fluent Forms → Entries → choisir le formulaire → tout sélectionner → supprimer, pour chacun des deux. Les formulaires eux-mêmes peuvent rester. Contrôle : la seconde commande ne doit renvoyer aucune ligne.
   ```bash
   wp db query "SELECT id, title FROM ${P}fluentform_forms"
-  wp db query "SELECT COUNT(*) AS soumissions FROM ${P}fluentform_submissions WHERE form_id = $FORM"
+  wp db query "SELECT form_id, COUNT(*) AS soumissions FROM ${P}fluentform_submissions WHERE form_id IN ($FORMS) GROUP BY form_id"
   ```
 - [ ] **Faire changer les mots de passe concernés** *(urgent)*. Les deux personnes (adresses du club et de louton.fr) changent leur mot de passe WordPress, et tout autre compte où elles le réutilisent.
 
@@ -102,47 +109,48 @@ Indépendant du déploiement : à faire tout de suite.
 
 ## 4. Déployer le code
 
-Pas de migration de base : `PC_VERSION` reste `2.1.0`.
+Le code distant date de début juin 2026 : 32 fichiers ont changé depuis (classes, templates, CSS, JS, fichiers supprimés). On remplace donc **tout le dossier** du plugin, sans chercher à recopier une liste de fichiers. La migration de schéma 2.0.0 → 2.1.0 ajoute la colonne `opt_in_prochain` (profils) et l'index `idx_photo_statut` (paiements).
 
-- [ ] **Mettre en ligne le dossier du plugin `photo-contest`** *(bloquant)*, avec la méthode habituelle (SFTP ou git). **Ne pas supprimer `vendor/`** sur le serveur : il n'est pas versionné et les dépendances Composer n'ont pas changé. Fichiers modifiés :
-  - `photo-contest.php`
-  - `admin/class-pc-admin.php`, `admin/class-pc-cloture-admin.php`, `admin/js/pc-cloture-admin.js`
-  - `includes/class-pc-registration.php`, `class-pc-profile.php`, `class-pc-fluent-crm.php`, `class-pc-photos.php`, `class-pc-shortcodes.php`, `class-pc-settings.php`, `class-pc-payments.php`, `class-pc-jury.php`
-  - `includes/class-pc-mailer.php` (nouveau)
-  - `templates/profile.php`, `templates/inscription.php`
-  - `public/js/pc-profile.js`
+- [ ] **Remplacer le dossier du plugin `photo-contest`** *(bloquant)* par celui de `main`, **sans `tests/`** (scripts qui écrivent en base) et **en gardant le `vendor/` du serveur** (non versionné). La méthode pas à pas (contrôle de la racine WordPress, archive, `cp -a vendor`, échange des dossiers qui s'arrête à la première erreur, contrôle `sha1sum -c`) est dans [`mise-a-jour-preprod-2026-12.md`](mise-a-jour-preprod-2026-12.md), phases 0 et 4. Lancer la migration (étape suivante) juste après l'échange.
 - [ ] **Mettre en ligne le mu-plugin `pc-local-mail-catcher.php`.** Inactif en prod ; il garde la prod alignée sur le dépôt. **Seulement si l'environnement « production » est confirmé (phase 3).** Les deux mu-plugins doivent être listés.
   ```bash
   wp plugin list --status=must-use --fields=name
   ```
-- [ ] **Vérifier que le plugin tourne et que le schéma n'a pas bougé.** Attendu : `active` et `2.1.0`, aucune erreur PHP.
+- [ ] **Lancer la migration 2.1.0 et vérifier que le plugin tourne.** Attendu : `active`, `2.1.0`, puis une ligne pour chacune des deux dernières requêtes, et aucune erreur PHP.
   ```bash
+  wp eval 'PC_Database::maybe_upgrade();'
   wp plugin get photo-contest --field=status
   wp option get pc_db_version
+  wp db query "SHOW COLUMNS FROM ${P}pc_profiles LIKE 'opt_in_prochain'"
+  wp db query "SHOW INDEX FROM ${P}pc_payments WHERE Key_name = 'idx_photo_statut'"
+  ```
+- [ ] **Vérifier le webhook Stripe** *(bloquant)*. Avant la PR #22, le webhook n'était jamais traité : WordPress répondait la page d'accueil en 200, aucun paiement n'était enregistré, et Stripe tient ces événements pour livrés. Un POST sans signature doit maintenant être refusé : attendu `400` (`200` = ancien code toujours en place).
+  ```bash
+  curl -s -o /dev/null -w "%{http_code}\n" -X POST "$SITE/?pc_stripe_webhook=1"
   ```
 
 ## 5. Configurer
 
-- [ ] **Choisir les listes et le tag dans les paramètres du plugin.** wp-admin → Photo Contest → Paramètres → section « Fluent CRM » : listes « Candidats », « Retenus », « Prochain concours » et tag « Payé ». Contrôle : la commande affiche les quatre ID (0 = non configuré).
+- [ ] **Choisir les listes et le tag dans les paramètres du plugin.** wp-admin → Concours Photo → Paramètres → section « Fluent CRM » : listes « Candidats », « Retenus », « Prochain concours » et tag « Payé ». Contrôle : la commande affiche les quatre ID (0 = non configuré).
   ```bash
   wp eval 'foreach ( [ "fluent_list_candidats", "fluent_list_retenus", "fluent_list_prochain", "fluent_tag_paye" ] as $k ) echo $k, " = ", PC_Settings::get( $k ), PHP_EOL;'
   ```
-- [ ] **Vérifier le tarif par photo** (Photo Contest → Paramètres → « Montant par photo déposée »), **avant l'ouverture des dépôts**. Le tarif de l'édition est **2 €** : la commande doit afficher `200 cts EUR` (c'était le cas dans le dump de prod du 13/12/2026). Une ancienne valeur `1500` (forfait d'inscription d'avant le paiement par photo) facturerait 15 € par photo : la remplacer par `200` et enregistrer. Un panier créé avant la correction garde l'ancien montant, qui est figé dans chaque ligne de paiement.
+- [ ] **Vérifier le tarif par photo** (Concours Photo → Paramètres → « Montant par photo déposée »), **avant l'ouverture des dépôts**. Le tarif de l'édition est **2 €** : la commande doit afficher `200 cts EUR` (c'était le cas dans le dump de prod du 13/12/2026). Une ancienne valeur `1500` (forfait d'inscription d'avant le paiement par photo) facturerait 15 € par photo : la remplacer par `200` et enregistrer. Un panier créé avant la correction garde l'ancien montant, qui est figé dans chaque ligne de paiement.
   ```bash
   wp eval 'echo PC_Settings::get( "montant_participation_cts" ), " cts ", PC_Settings::get( "devise" ), PHP_EOL;'
   ```
-- [ ] **Vérifier que Stripe est en mode réel** (Photo Contest → Paramètres), **avant l'ouverture des dépôts**. Le dump de prod du 13/12/2026 contient `stripe_mode = test`. Le plugin ne lit pas ce réglage : ce sont **les clés** qui décident. Attendu : `sk_live_` et `pk_live_`. Avec `sk_test_`, les vraies cartes sont refusées (personne ne peut payer), et une carte de test Stripe suffit à envoyer des photos au jury sans payer. Le secret du webhook doit être celui de l'endpoint **live** (Stripe → Développeurs → Webhooks, en mode live). Si cet endpoint n'existe pas, le créer avec l'adresse affichée dans Photo Contest → Paramètres (`<site>/?pc_stripe_webhook=1`) et l'événement `checkout.session.completed`. Avec des clés live et un secret de test, chaque webhook est rejeté : aucun paiement n'est enregistré et aucune photo n'arrive au jury. Passer aussi « Mode Stripe » sur `live` pour que l'admin reflète la réalité. Contrôle : la commande n'affiche que le début des clés.
+- [ ] **Vérifier que Stripe est en mode réel** (Concours Photo → Paramètres), **avant l'ouverture des dépôts**. Le dump de prod du 13/12/2026 contient `stripe_mode = test`. Le plugin ne lit pas ce réglage : ce sont **les clés** qui décident. Attendu : `sk_live_` et `pk_live_`. Avec `sk_test_`, les vraies cartes sont refusées (personne ne peut payer), et une carte de test Stripe suffit à envoyer des photos au jury sans payer. Le secret du webhook doit être celui de l'endpoint **live** (Stripe → Développeurs → Webhooks, en mode live). Si cet endpoint n'existe pas, le créer avec l'adresse affichée dans Concours Photo → Paramètres (`<site>/?pc_stripe_webhook=1`) et l'événement `checkout.session.completed`. Avec des clés live et un secret de test, chaque webhook est rejeté : aucun paiement n'est enregistré et aucune photo n'arrive au jury. Passer aussi « Mode Stripe » sur `live` pour que l'admin reflète la réalité. Depuis la page de l'endpoint live, envoyer un événement de test : il doit apparaître en succès (200), ce qui vérifie aussi qu'aucun pare-feu de l'hébergeur ne bloque les appels de Stripe. Contrôle : la commande n'affiche que le début des clés.
   ```bash
   wp eval 'foreach ( [ "stripe_secret_key", "stripe_publishable_key" ] as $k ) echo $k, " = ", substr( (string) PC_Settings::get( $k ), 0, 8 ), "...", PHP_EOL; echo "stripe_mode = ", PC_Settings::get( "stripe_mode" ), " | secret webhook : ", PC_Settings::get( "stripe_webhook_secret" ) ? "renseigné" : "VIDE", PHP_EOL;'
   ```
-- [ ] **Vérifier les adresses du logo et du règlement** (Photo Contest → Paramètres → « URL du logo », « URL du règlement PDF »). Le dump de prod du 13/12/2026 les fait pointer vers `https://localhost/sdlp/...` : le logo de toutes les pages du concours (connexion, inscription, profil, espace candidat, jury, catalogue et son PDF) et le lien du règlement (profil, espace candidat) seraient cassés. Les deux doivent commencer par l'adresse du site affichée sur la première ligne. Sinon, reprendre l'URL du fichier dans Médias et enregistrer. La boucle `curl` doit afficher `200` pour chaque adresse (`000` = adresse injoignable, `VIDE` = réglage non rempli).
+- [ ] **Vérifier les adresses du logo et du règlement** (Concours Photo → Paramètres → « URL du logo », « URL du règlement PDF »). Sur le site distant, elles pointent vers `https://news.photo-club-pavillonnais.fr/wp-content/uploads/...` (confirmé le 17/12/2026). ⚠️ Le dump du 13/12/2026 les montre en `https://localhost/sdlp/...` parce qu'un remplacement de texte non sérialisé y est passé : c'est le dump qui est faux, pas le site, et ce dump ne doit jamais être réimporté tel quel (`pc_settings` deviendrait illisible). Le logo sert sur toutes les pages du concours (connexion, inscription, profil, espace candidat, jury, catalogue et son PDF), le règlement sur le profil et l'espace candidat. Les deux doivent commencer par l'adresse du site affichée sur la première ligne. Sinon, reprendre l'URL du fichier dans Médias et enregistrer. La boucle `curl` doit afficher `200` pour chaque adresse (`000` = adresse injoignable, `VIDE` = réglage non rempli).
   ```bash
   wp eval 'echo "site = ", home_url(), PHP_EOL; foreach ( [ "logo_url", "reglement_url" ] as $k ) echo $k, " = ", PC_Settings::get( $k ), PHP_EOL;'
   for k in logo_url reglement_url; do u=$(wp eval "echo PC_Settings::get( '$k' );"); if [ -z "$u" ]; then echo "VIDE  $k"; else curl -sL -o /dev/null --max-time 15 -w "%{http_code}  $k\n" "$u"; fi; done
   ```
-- [ ] **Relire les e-mails aux candidats.** wp-admin → Photo Contest → Paramètres → section « E-mails aux candidats » : « Paiement reçu », « Relance des photos non réglées », « Résultats du jury ». Ajuster les textes si besoin et enregistrer. Vérifier aussi le **plafond d'envoi** de l'hébergement ou du SMTP configuré dans Fluent SMTP. La file envoie au plus 100 e-mails par passage du cron (relances et résultats). Avec `DISABLE_WP_CRON` et une tâche cPanel toutes les 5 minutes, cela fait au plus environ 1 200 e-mails par heure. Avec le cron déclenché par les visiteurs, le débit monte jusqu'à environ 6 000 par heure : si le SMTP a un plafond horaire, passer à la tâche cPanel. Les relances ne partent qu'entre 8 h et 21 h. ⚠️ L'e-mail « Paiement reçu » est actif dès la mise en ligne : tout paiement reçu à partir de là le déclenche (le décocher ici pour le reporter).
-- [ ] **Vérifier le réglage « Édition »** (Photo Contest → Paramètres). Il identifie l'envoi des résultats du jury, qui ne part qu'**une fois par édition**. Vide, c'est l'année en cours. Avec une valeur fixe (« 2026 »), il faudra la changer avant la clôture de l'édition suivante, sinon les résultats ne partiront pas (le message de clôture le signale).
-- [ ] **Passer la règle du jury sur « Majorité »** (Photo Contest → Paramètres → section « Délibération du jury »), **avant l'ouverture du jury** : c'est la décision du club pour l'édition 2026 (confirmée le 15/12/2026). ⚠️ Le dump de prod du 13/12/2026 contient **`quorum` avec `jury_quorum = 1`** : chaque photo y est décidée **au premier vote**. Sélectionner « Majorité » et enregistrer. Contrôle : la commande doit afficher `majorite`, puis le nombre de jurés attendu (le quorum est sans effet en majorité). Pour mémoire, les trois règles : **Majorité** (défaut des installations neuves : décision quand tous les jurés ont voté, une égalité vaut retenue), **Unanimité** (retenue seulement si aucun juré n'a choisi « Refuser ») ou **Quorum** (décision dès que le nombre de votes indiqué est atteint, à la majorité des votes exprimés, une égalité vaut retenue ; le quorum doit être inférieur ou égal au nombre de jurés, sinon aucune photo n'est décidée et tout est refusé à la clôture). Avec la majorité et l'unanimité, un juré qui ne vote pas sur une photo la bloque : elle sera refusée à la clôture. Tout compte `jurymembre` compte comme juré : retirer ce rôle aux anciens jurés **avant l'ouverture du jury**. Les votes déjà émis par un ancien juré restent comptés : si on lui retire le rôle après qu'il a voté, une photo peut être décidée sans que tous les jurés en place aient voté.
+- [ ] **Relire les e-mails aux candidats.** wp-admin → Concours Photo → Paramètres → section « E-mails aux candidats » : « Paiement reçu », « Relance des photos non réglées », « Résultats du jury ». Ajuster les textes si besoin et enregistrer. Vérifier aussi le **plafond d'envoi** de l'hébergement ou du SMTP configuré dans Fluent SMTP. La file envoie au plus 100 e-mails par passage du cron (relances et résultats). Avec `DISABLE_WP_CRON` et une tâche cPanel toutes les 5 minutes, cela fait au plus environ 1 200 e-mails par heure. Avec le cron déclenché par les visiteurs, le débit monte jusqu'à environ 6 000 par heure : si le SMTP a un plafond horaire, passer à la tâche cPanel. Les relances ne partent qu'entre 8 h et 21 h. ⚠️ L'e-mail « Paiement reçu » est actif dès la mise en ligne : tout paiement reçu à partir de là le déclenche (le décocher ici pour le reporter).
+- [ ] **Vérifier le réglage « Édition »** (Concours Photo → Paramètres). Il identifie l'envoi des résultats du jury, qui ne part qu'**une fois par édition**. Vide, c'est l'année en cours. Avec une valeur fixe (« 2026 »), il faudra la changer avant la clôture de l'édition suivante, sinon les résultats ne partiront pas (le message de clôture le signale).
+- [ ] **Passer la règle du jury sur « Majorité »** (Concours Photo → Paramètres → section « Délibération du jury »), **avant l'ouverture du jury** : c'est la décision du club pour l'édition 2026 (confirmée le 15/12/2026). ⚠️ Le dump de prod du 13/12/2026 contient **`quorum` avec `jury_quorum = 1`** : chaque photo y est décidée **au premier vote**. Sélectionner « Majorité » et enregistrer. Contrôle : la commande doit afficher `majorite`, puis le nombre de jurés attendu (le quorum est sans effet en majorité). Pour mémoire, les trois règles : **Majorité** (défaut des installations neuves : décision quand tous les jurés ont voté, une égalité vaut retenue), **Unanimité** (retenue seulement si aucun juré n'a choisi « Refuser ») ou **Quorum** (décision dès que le nombre de votes indiqué est atteint, à la majorité des votes exprimés, une égalité vaut retenue ; le quorum doit être inférieur ou égal au nombre de jurés, sinon aucune photo n'est décidée et tout est refusé à la clôture). Avec la majorité et l'unanimité, un juré qui ne vote pas sur une photo la bloque : elle sera refusée à la clôture. Tout compte `jurymembre` compte comme juré : retirer ce rôle aux anciens jurés **avant l'ouverture du jury**. Les votes déjà émis par un ancien juré restent comptés : si on lui retire le rôle après qu'il a voté, une photo peut être décidée sans que tous les jurés en place aient voté.
   ```bash
   wp eval 'echo PC_Settings::get( "regle_deliberation" ), " | quorum ", PC_Settings::get( "jury_quorum" ), " | jurés ", count( get_users( [ "role" => PC_ROLE_JURY, "fields" => "ID" ] ) ), PHP_EOL;'
   ```
@@ -231,7 +239,7 @@ Avec une vraie boîte e-mail : en prod, les e-mails partent pour de bon. Navigat
   IDS=$(ls -t ~/sauvegardes/contacts-crm-corriges-*.txt | head -1)
   [ -s "$IDS" ] && wp db query "UPDATE ${P}fc_subscribers SET status = 'subscribed' WHERE status = 'transactional' AND id IN ($(paste -sd, "$IDS"))"
   ```
-- [ ] **Base de données : seulement en dernier recours.** Le déploiement ne modifie pas le schéma. Restaurer le dump ferait perdre les inscriptions, dépôts et paiements arrivés depuis.
+- [ ] **Base de données : seulement en dernier recours.** La migration 2.1.0 n'ajoute qu'une colonne et un index, que l'ancien code ignore : pas besoin de la défaire. Restaurer le dump ferait perdre les inscriptions, dépôts et paiements arrivés depuis.
 
 ## 8. Surveiller pendant 48 heures
 

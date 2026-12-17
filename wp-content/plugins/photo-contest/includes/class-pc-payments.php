@@ -180,6 +180,11 @@ class PC_Payments {
         try {
             $session = \Stripe\Checkout\Session::create( [
                 'mode'           => 'payment',
+                // Carte seulement (Apple Pay et Google Pay passent par la carte) : un moyen
+                // différé (prélèvement SEPA…) laisserait les photos « non payées » plusieurs
+                // jours, avec relances, risque de double paiement et refus à la clôture.
+                // Sans ce paramètre, Checkout propose tout ce qui est activé dans Stripe.
+                'payment_method_types' => [ 'card' ],
                 'line_items'     => $line_items,
                 'success_url'    => $success_url,
                 'cancel_url'     => $cancel_url,
@@ -249,10 +254,11 @@ class PC_Payments {
             http_response_code( 400 ); echo 'Signature invalide.'; return;
         }
 
-        // Checkout propose les moyens de paiement activés dans le tableau de bord Stripe.
-        // Avec un moyen différé (prélèvement SEPA…), checkout.session.completed arrive
-        // avec payment_status « unpaid » : l'argent n'est pas encore reçu. Le paiement est
-        // alors enregistré à checkout.session.async_payment_succeeded.
+        // Les sessions sont créées en carte seulement (maybe_handle_payment_link), réglées
+        // dès checkout.session.completed. Filet de sécurité si un moyen différé (prélèvement
+        // SEPA…) était un jour autorisé : completed arrive alors avec payment_status
+        // « unpaid », l'argent n'est pas encore reçu, et le paiement est enregistré à
+        // checkout.session.async_payment_succeeded.
         $session = $event->data->object;
         switch ( $event->type ) {
             case 'checkout.session.completed':

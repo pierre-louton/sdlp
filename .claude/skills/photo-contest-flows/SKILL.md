@@ -53,7 +53,8 @@ Ce skill décrit le fonctionnement attendu de chaque module. Il sert de référe
 │  5. PAIEMENT (AVANT le jury, pendant les dépôts)                │
 │     → panier « Caddy » de /mon-profil/ (photos non réglées)     │
 │     → lignes wp_pc_payments "en_attente", Stripe Checkout       │
-│     → webhook checkout.session.completed                        │
+│     → webhook checkout.session.completed (si payment_status     │
+│       = paid), sinon async_payment_succeeded (SEPA…)            │
 │     → "paiement_recu" (la PHOTO reste en_attente)               │
 │     → tag CRM « Payé » puis e-mail « Paiement reçu » (PC_Mailer)│
 │     → relances J-10 / J-5 des photos non réglées (PC_Mailer)    │
@@ -170,7 +171,7 @@ Texte brut via `wp_mail()` (donc Fluent SMTP en prod, `pc-local-mail-catcher` en
 
 | Type | Quand | Envoi |
 |------|-------|-------|
-| `paiement_confirme` | Webhook Stripe `checkout.session.completed` (`on_token_checkout_completed`), une fois par panier : seules les lignes réellement passées de `en_attente` à `paiement_recu` comptent, donc ni un rejeu ni deux livraisons simultanées ne renvoient | Événement cron immédiat `pc_cron_mail_paiement`, **après** `pc_paiement_panier_recu` (tag CRM) : un SMTP lent ne retarde ni le tag ni la réponse à Stripe |
+| `paiement_confirme` | Webhook Stripe `checkout.session.completed` si réglé, sinon `checkout.session.async_payment_succeeded` (`on_token_checkout_completed`), une fois par panier : seules les lignes réellement passées de `en_attente` à `paiement_recu` comptent, donc ni un rejeu ni deux livraisons simultanées ne renvoient | Événement cron immédiat `pc_cron_mail_paiement`, **après** `pc_paiement_panier_recu` (tag CRM) : un SMTP lent ne retarde ni le tag ni la réponse à Stripe |
 | `relance_paiement` | Cron `pc_relance_impayes_daily`, à J-`relance_offset_1` / J-`relance_offset_2` de `date_fermeture_depot` ; panier relu et `{jours}` recalculé à l'envoi (un candidat qui a payé entre-temps n'est pas relancé, un lot qui passe minuit reste juste, rien après la fermeture). Lien `{lien_paiement}` = page profil + `#pcp-section-caddy` : le panier est sur `/mon-profil/`, **pas** dans l'espace candidat (`{lien_espace}`) | File, lot `relance_{rang}_{Ymd}`, envoyé entre 8 h et 21 h seulement (filtre `pc_mails_plage_relances`, `[ début, fin ]`) |
 | `resultats` | `PC_Payments::execute_cloture()` : un e-mail par candidat ayant ≥1 photo **payée** ; liste ses photos retenues (`au_catalogue`) et non retenues ; candidats sans photo jugée ignorés | File, lot `resultats_{edition}` (réglage « Édition », sinon l'année) : un seul envoi par édition, même si la clôture est relancée. Le message de clôture dit si les e-mails partent ou **pourquoi ils ne partent pas** (déjà envoyés pour cette édition, e-mail désactivé) : à chaque nouvelle édition, changer le réglage « Édition » **avant** la clôture |
 

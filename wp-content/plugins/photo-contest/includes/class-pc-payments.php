@@ -19,7 +19,10 @@ class PC_Payments {
     }
 
     private function __construct() {
-        add_action( 'init',                       [ $this, 'register_webhook_endpoint' ] );
+        add_filter( 'query_vars',                 [ $this, 'register_query_var' ] );
+        // Priorité 100 : après Fluent CRM (init ≤ 99), sollicité par le paiement reçu (tag « Payé »).
+        // Exception documentée à la règle plugins_loaded 20 : voir maybe_handle_webhook().
+        add_action( 'init',                       [ $this, 'maybe_handle_webhook' ], 100 );
         add_action( 'wp_ajax_pc_create_caddy_session', [ $this, 'ajax_create_caddy_session' ] );
 
         // Phase 2 : relances quotidiennes des paiements impayés
@@ -182,13 +185,39 @@ class PC_Payments {
 
     // ── Webhook Stripe ────────────────────────────────────────────────
 
-    public function register_webhook_endpoint(): void {
-        add_filter( 'query_vars', fn( $v ) => array_merge( $v, [ 'pc_stripe_webhook' ] ) );
+    public function register_query_var( array $vars ): array {
+        $vars[] = 'pc_stripe_webhook';
+        return $vars;
+    }
 
-        if ( get_query_var( 'pc_stripe_webhook' ) ) {
-            $this->process_webhook();
-            exit;
+    /**
+     * Point d'entrée du webhook : <home_url>/?pc_stripe_webhook=1
+     *
+     * On lit $_GET et non get_query_var() : à `init`, WordPress n'a pas encore analysé
+     * la requête, get_query_var() y est toujours vide. Avec l'ancien test, le webhook
+     * n'était jamais traité : WordPress servait la page d'accueil en 200 et Stripe
+     * considérait l'événement comme livré, sans qu'aucun paiement soit enregistré.
+     *
+     * Hook : `init` priorité 100, et non `plugins_loaded` 20 comme les autres points
+     * d'entrée qui envoient des en-têtes : le paiement reçu passe par Fluent CRM (tag
+     * « Payé », automations), qui s'initialise sur `init`. Voir le skill elementor-gotchas.
+     *
+     * Stripe n'envoie que des POST : un GET (robot, curieux) garde la page normale.
+     */
+    public function maybe_handle_webhook(): void {
+        if ( empty( $_GET['pc_stripe_webhook'] ) ) return;
+        if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) return;
+
+        // Elementor (et d'autres) ont ouvert des buffers : les vider pour pouvoir
+        // poser le code HTTP et ne renvoyer à Stripe que notre réponse.
+        while ( ob_get_level() > 0 ) {
+            ob_end_clean();
         }
+
+        nocache_headers();
+        header( 'Content-Type: text/plain; charset=utf-8' );
+        $this->process_webhook();
+        exit;
     }
 
     private function process_webhook(): void {

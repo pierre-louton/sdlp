@@ -1,6 +1,6 @@
 # Mise à jour du site distant pour les testeurs — décembre 2026
 
-Le site distant (`https://news.photo-club-pavillonnais.fr`, hébergé chez O2Switch) sert pour l'instant de **préproduction** : il reste en mode test (clés Stripe `sk_test_`, jury forcé ouvert, dépôt, jury et catalogue ouverts en même temps) pour accueillir des testeurs. Ce guide le met à jour avec le code de `main` (commit `e264e26` : PR #8 à #20 et correctifs du paiement Stripe : webhook, PR #22, paiement perdu quand le panier est régénéré, PR #24, et paiement enregistré seulement s'il est réglé, PR #26).
+Le site distant (`https://news.photo-club-pavillonnais.fr`, hébergé chez O2Switch) sert pour l'instant de **préproduction** : il reste en mode test (clés Stripe `sk_test_`, jury forcé ouvert, dépôt, jury et catalogue ouverts en même temps) pour accueillir des testeurs. Ce guide le met à jour avec le code de `main` (au 17/12 : PR #8 à #20 et correctifs du paiement Stripe : webhook, PR #22, paiement perdu quand le panier est régénéré, PR #24, paiement enregistré seulement s'il est réglé, PR #26, et paiement limité à la carte, PR #28).
 
 La checklist [`deploiement-prod-2026-12.md`](deploiement-prod-2026-12.md) reste la référence pour la future ouverture réelle. Pour la mise à jour d'aujourd'hui, suivre ce guide.
 
@@ -23,18 +23,19 @@ La checklist [`deploiement-prod-2026-12.md`](deploiement-prod-2026-12.md) reste 
 
 ## Paquet de livraison
 
-Préparé hors du dépôt dans `C:\www\sdlp-livraisons\preprod-20261217\` à partir de `main` (`e264e26`) :
+Préparé hors du dépôt dans `C:\www\sdlp-livraisons\preprod-20261217\` à partir de `main`. `<REV>` est la révision courte du commit dont il est issu : c'est elle que la phase 0 lit dans le nom des fichiers.
 
 | Fichier | Contenu |
 |---|---|
-| `photo-contest-e264e26.tgz` | dossier `photo-contest/` complet, **sans** `vendor/` (non versionné, on garde celui du serveur) ni `tests/` (scripts qui écrivent en base, à ne jamais mettre sur un serveur) |
-| `mu-plugins-e264e26.tgz` | `pc-login-redirect.php` et `pc-local-mail-catcher.php` |
-| `SHA1SUMS-e264e26.txt` | empreintes des 48 fichiers, chemins relatifs à la racine WordPress, pour `sha1sum -c` |
+| `photo-contest-<REV>.tgz` | dossier `photo-contest/` complet, **sans** `vendor/` (non versionné, on garde celui du serveur) ni `tests/` (scripts qui écrivent en base, à ne jamais mettre sur un serveur) |
+| `mu-plugins-<REV>.tgz` | `pc-login-redirect.php` et `pc-local-mail-catcher.php` |
+| `SHA1SUMS-<REV>.txt` | empreintes des 48 fichiers, chemins relatifs à la racine WordPress, pour `sha1sum -c` |
 
-Pour reconstruire le paquet après une nouvelle fusion (Git Bash, à la racine du dépôt, `main` à jour), puis remplacer `e264e26` par la nouvelle révision dans ce guide :
+Pour reconstruire le paquet après une nouvelle fusion (Git Bash, à la racine du dépôt, `main` à jour). La première ligne retire l'ancien paquet, pour qu'un seul reste dans le dossier ; ce guide n'a pas à être modifié :
 
 ```bash
-REV=$(git rev-parse --short HEAD); D=/c/www/sdlp-livraisons/preprod-20261217; W=$(mktemp -d)
+D=/c/www/sdlp-livraisons/preprod-20261217; rm -f "$D"/photo-contest-*.tgz "$D"/mu-plugins-*.tgz "$D"/SHA1SUMS-*.txt
+REV=$(git rev-parse --short HEAD); W=$(mktemp -d)
 # core.autocrlf=false : sinon, sous Windows, git archive convertit les fins de ligne en CRLF
 git -c core.autocrlf=false archive "$REV" wp-content/plugins/photo-contest \
   wp-content/mu-plugins/pc-login-redirect.php wp-content/mu-plugins/pc-local-mail-catcher.php | tar x -C "$W"
@@ -47,7 +48,7 @@ rm -rf "$W"
 
 Ne pas contrôler ces empreintes sur la copie de travail Windows : git y a converti une partie des fichiers en CRLF, ils diffèrent donc du paquet sans que le code diffère.
 
-Déposer les trois fichiers par SFTP dans `~/livraison/` (hors du site).
+Déposer les trois fichiers par SFTP dans `~/livraison/` (hors du site), après avoir supprimé de ce dossier ceux d'un paquet précédent : la phase 0 refuse de continuer s'il y en a plusieurs.
 
 ## 0. Paramètres de la session SSH
 
@@ -57,13 +58,15 @@ Déposer les trois fichiers par SFTP dans `~/livraison/` (hors du site).
 RACINE=~/news.photo-club-pavillonnais.fr   # racine WordPress du sous-domaine : à confirmer dans cPanel → Domaines
 SITE="https://news.photo-club-pavillonnais.fr"
 P="wp_"                                     # préfixe des tables (wp db prefix)
-REV="e264e26"
 L=~/livraison
 MAIL="adresse-de-test@exemple.fr"           # boîte de test : le site distant envoie de vrais e-mails
+# Révision lue dans le nom du paquet déposé : un seul paquet, complet, dans ~/livraison
+REV=$(ls "$L"/SHA1SUMS-*.txt 2>/dev/null | sed -n 's|.*/SHA1SUMS-\([0-9a-f]\{7,\}\)\.txt$|\1|p')
+[ "$(echo "$REV" | grep -c .)" = 1 ] && [ -f "$L/photo-contest-$REV.tgz" ] && [ -f "$L/mu-plugins-$REV.tgz" ] && echo "OK : paquet $REV" || { REV=""; echo "STOP : ~/livraison doit contenir un seul paquet complet (3 fichiers)"; }
 cd "$RACINE" && [ "$(wp option get home)" = "$SITE" ] && echo "OK : bonne installation WordPress" || echo "STOP : mauvaise racine, corriger RACINE"
 ```
 
-Ne rien lancer d'autre tant que la dernière ligne n'affiche pas `OK`. Chez O2Switch, `~/public_html` est souvent le site principal, pas le sous-domaine.
+Ne rien lancer d'autre tant que les deux dernières lignes n'affichent pas `OK`. Vérifier que la révision affichée est celle du paquet préparé. Chez O2Switch, `~/public_html` est souvent le site principal, pas le sous-domaine.
 
 ## 1. Constater (lecture seule)
 

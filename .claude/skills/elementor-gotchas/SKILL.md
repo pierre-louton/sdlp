@@ -45,8 +45,18 @@ private function __construct() {
 ### Quand utiliser ce hook
 - Validation de tokens depuis l'URL (`?pc_verify_email=...`) qui doivent poser un cookie
 - Endpoints custom qui font du `wp_redirect()`
-- Webhooks qui répondent en JSON et terminent par `exit`
 - Toute action GET qui ne retourne pas une page WordPress classique
+
+### Exception : le webhook Stripe (`init` priorité 100)
+
+`PC_Payments::maybe_handle_webhook()` tourne sur **`init` priorité 100**, pas sur `plugins_loaded` 20. Le paiement reçu passe par Fluent CRM (tag « Payé », automations), qui enregistre ses déclencheurs et intégrations sur `init` (priorités 1 à 99) : traité plus tôt, le tag serait posé sans qu'aucune automation ne réagisse, et les `__()` de la chaîne déclencheraient la notice `_load_textdomain_just_in_time` (WP 6.7+). Ne pas « corriger » ce hook.
+
+Ce choix tient parce que :
+- dans Elementor 4.4.3, le module `image-loading-optimization` ouvre son buffer sur **`get_header`** (`module.php:58`), donc bien après `init`. La boucle `ob_end_clean()` reste en place comme filet de sécurité ;
+- aucun plugin du site ne sort ni ne redirige sur `init` avant la priorité 100 pour l'adresse `?pc_stripe_webhook=1` ;
+- le webhook lit **`$_GET`**, jamais `get_query_var()` : à `init` (et à `plugins_loaded`), WordPress n'a pas encore analysé la requête, `get_query_var()` y est toujours vide. C'est ce qui empêchait le webhook de fonctionner avant la PR #22.
+
+La règle `plugins_loaded` 20 reste le choix par défaut pour les autres points d'entrée : le constat d'origine (buffer ouvert dès `init`) portait sur une version plus ancienne d'Elementor, et d'autres plugins peuvent bufferiser.
 
 ### Quand ne PAS utiliser ce hook
 - Affichage d'une page front (utiliser `template_redirect` ou le système de shortcodes)
@@ -184,4 +194,4 @@ define( 'WP_DEBUG_DISPLAY', false ); // PAS d'affichage navigateur (sinon casse 
 | Afficher une page custom (sans layout, style wp-login) | `template_redirect` | Page HTML autonome + désactiver Elementor |
 | Enregistrer une rewrite rule | `init` | Re-flush si slug changé |
 | Charger des CSS/JS sur le front | `wp_enqueue_scripts` | Versioner pour casser le cache |
-| Répondre à un webhook | `init` ou query var custom | `ob_end_clean()` + `wp_send_json_*` + `exit` |
+| Répondre à un webhook qui sollicite Fluent CRM | `init` priorité 100 | Tester `$_GET` (pas `get_query_var()`), POST seulement, `ob_end_clean()` + `exit` |

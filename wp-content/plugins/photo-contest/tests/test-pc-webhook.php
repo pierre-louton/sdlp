@@ -51,14 +51,22 @@ $signe = function ( string $corps, string $cle ) : string {
 	$t = time();
 	return 't=' . $t . ',v1=' . hash_hmac( 'sha256', $t . '.' . $corps, $cle );
 };
-$evenement = function ( string $jeton ) use ( $reference, &$uid ): string {
+// $photos : métadonnée pc_photos (« id:centimes,… ») ; vide = session créée avant son ajout.
+$evenement = function ( string $jeton, string $photos = '', ?string $ref = null ) use ( $reference, &$uid ): string {
+	$metadata = [ 'pc_user_id' => (string) $uid, 'pc_payment_token' => $jeton ];
+	if ( '' !== $photos ) $metadata['pc_photos'] = $photos;
 	return wp_json_encode( [
 		'id' => 'evt_test_webhook', 'object' => 'event', 'type' => 'checkout.session.completed',
 		'data' => [ 'object' => [
-			'id' => 'cs_test_webhook', 'object' => 'checkout.session', 'payment_intent' => $reference,
-			'metadata' => [ 'pc_user_id' => (string) $uid, 'pc_payment_token' => $jeton ],
+			'id' => 'cs_test_webhook', 'object' => 'checkout.session', 'payment_intent' => $ref ?? $reference,
+			'currency' => 'eur', 'metadata' => $metadata,
 		] ],
 	] );
+};
+$nouvelle_photo = function ( string $titre ) use ( $wpdb, $photos_t, &$uid ): int {
+	$wpdb->insert( $photos_t, [ 'user_id' => $uid, 'category_id' => 1, 'titre' => $titre, 'nom_fichier' => 'x.jpg',
+		'chemin_fichier' => 'x.jpg', 'largeur_px' => 900, 'hauteur_px' => 600, 'ratio_type' => '3_2', 'taille_octets' => 100, 'statut' => 'en_attente' ] );
+	return (int) $wpdb->insert_id;
 };
 // Le site (autre processus) écrit dans la base : relire les options sans le cache du processus CLI.
 $frais = function (): void { wp_cache_delete( 'alloptions', 'options' ); wp_cache_delete( 'cron', 'options' ); };
@@ -139,6 +147,65 @@ try {
 	// Le cron peut avoir déjà envoyé l'e-mail : on compte planifiés + envoyés.
 	$total = count( $mes_crons() ) + $mails_envoyes( $email );
 	$verifie( 1 === $total, "un seul e-mail « Paiement reçu » (planifié ou envoyé : $total)" );
+
+	echo "\n== Panier régénéré pendant le paiement ==\n";
+	// Le candidat ouvre Stripe (jeton A), puis reclique « Payer » dans un autre onglet :
+	// creer_lignes_panier() crée le jeton B et supprime les lignes du jeton A.
+	$p3 = $nouvelle_photo( 'Test webhook 3' );
+	$p4 = $nouvelle_photo( 'Test webhook 4' );
+	$jeton_a = wp_generate_uuid4();
+	foreach ( [ $p3, $p4 ] as $p ) {
+		$wpdb->insert( $payments_t, [ 'photo_id' => $p, 'user_id' => $uid, 'montant_centimes' => 200, 'devise' => 'EUR',
+			'statut_paiement' => 'en_attente', 'payment_token' => $jeton_a, 'methode' => 'stripe_checkout' ] );
+	}
+	$jeton_b = PC_Payments::get_instance()->creer_lignes_panier( $uid );
+	$lignes_34 = fn() => $wpdb->get_results( "SELECT statut_paiement, reference_externe, payment_token, montant_centimes FROM {$payments_t} WHERE photo_id IN ({$p3},{$p4})" );
+	$verifie( '' !== $jeton_b && 0 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$payments_t} WHERE payment_token = %s", $jeton_a ) ),
+		'préalable : les lignes du jeton A ont disparu, remplacées par celles du jeton B' );
+
+	$ref_a = 'pi_test_regen_a_' . wp_generate_password( 6, false );
+	$corps_a = $evenement( $jeton_a, "{$p3}:200,{$p4}:200", $ref_a );
+	[ $code ] = $appel( 'POST', $corps_a, $signe( $corps_a, $secret ) );
+	$rows = $lignes_34();
+	$verifie( 200 === $code, "paiement du jeton A : 200 ($code)" );
+	$verifie( 2 === count( $rows ) && 2 === count( array_filter( $rows, fn( $r ) => 'paiement_recu' === $r->statut_paiement && $ref_a === $r->reference_externe ) ),
+		'les 2 photos sont payées par la référence A, sans ligne en double (' . count( $rows ) . ' lignes)' );
+	$verifie( 2 === count( array_filter( $rows, fn( $r ) => $jeton_a === $r->payment_token && 200 === (int) $r->montant_centimes ) ),
+		'lignes rattachées au jeton A payé, montant de la session' );
+
+	$ref_b = 'pi_test_regen_b_' . wp_generate_password( 6, false );
+	$corps_b = $evenement( $jeton_b, "{$p3}:200,{$p4}:200", $ref_b );
+	[ $code ] = $appel( 'POST', $corps_b, $signe( $corps_b, $secret ) );
+	$rows = $lignes_34();
+	$verifie( 200 === $code, "second paiement des mêmes photos (jeton B) : 200 ($code)" );
+	$verifie( 2 === count( $rows ) && 0 === count( array_filter( $rows, fn( $r ) => $ref_b === $r->reference_externe ) ),
+		'double paiement non compté (à rembourser, signalé dans le journal PHP)' );
+
+	[ $code ] = $appel( 'POST', $corps_a, $signe( $corps_a, $secret ) );
+	$verifie( 200 === $code && 2 === count( $lignes_34() ), "rejeu du jeton A : rien ne change ($code)" );
+
+	echo "\n== Lignes absentes ==\n";
+	$p5 = $nouvelle_photo( 'Test webhook 5 (supprimée)' );
+	$p6 = $nouvelle_photo( 'Test webhook 6 (sans ligne)' );
+	$wpdb->delete( $photos_t, [ 'id' => $p5 ] );
+	$ref_c = 'pi_test_regen_c_' . wp_generate_password( 6, false );
+	$corps_c = $evenement( wp_generate_uuid4(), "{$p5}:200,{$p6}:200", $ref_c );
+	[ $code ] = $appel( 'POST', $corps_c, $signe( $corps_c, $secret ) );
+	$verifie( 200 === $code, "200 ($code)" );
+	$verifie( 'paiement_recu' === $wpdb->get_var( $wpdb->prepare( "SELECT statut_paiement FROM {$payments_t} WHERE photo_id = %d AND reference_externe = %s", $p6, $ref_c ) ),
+		'photo sans ligne : ligne paiement_recu créée' );
+	$verifie( 0 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$payments_t} WHERE photo_id = %d", $p5 ) ),
+		'photo supprimée : aucune ligne créée (signalée dans le journal PHP)' );
+
+	echo "\n== Session payée après la clôture ==\n";
+	$p7 = $nouvelle_photo( 'Test webhook 7 (refusée)' );
+	$wpdb->update( $photos_t, [ 'statut' => 'refusee' ], [ 'id' => $p7 ] );
+	$ref_d = 'pi_test_regen_d_' . wp_generate_password( 6, false );
+	$corps_d = $evenement( wp_generate_uuid4(), "{$p7}:200", $ref_d );
+	[ $code ] = $appel( 'POST', $corps_d, $signe( $corps_d, $secret ) );
+	$verifie( 200 === $code && 'paiement_recu' === $wpdb->get_var( $wpdb->prepare( "SELECT statut_paiement FROM {$payments_t} WHERE photo_id = %d AND reference_externe = %s", $p7, $ref_d ) ),
+		"paiement enregistré (signalé dans le journal PHP) ($code)" );
+	$verifie( 'refusee' === $wpdb->get_var( $wpdb->prepare( "SELECT statut FROM {$photos_t} WHERE id = %d", $p7 ) ), 'la photo reste refusée' );
 } catch ( \Throwable $e ) {
 	$echecs++;
 	echo '  ✗ Erreur : ', $e->getMessage(), PHP_EOL;

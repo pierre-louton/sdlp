@@ -160,6 +160,23 @@ class PC_Payments {
             return $hosts;
         } );
 
+        $metadata = [
+            'pc_payment_token' => $token,
+            'pc_user_id'       => (string) $user_id,
+        ];
+        // Photos réglées par cette session (« id:centimes,… ») : le webhook en a besoin si
+        // le candidat a régénéré son panier entre-temps, ce qui supprime les lignes de ce
+        // jeton. Stripe limite une valeur de métadonnée à 500 caractères.
+        $photos_session = implode( ',', array_map(
+            fn( $r ) => (int) $r->photo_id . ':' . (int) $r->montant_centimes,
+            $en_attente
+        ) );
+        if ( strlen( $photos_session ) <= 500 ) {
+            $metadata['pc_photos'] = $photos_session;
+        } else {
+            error_log( '[PC_Payments::maybe_handle_payment_link] liste des photos trop longue pour les métadonnées Stripe (jeton ' . $token . ')' );
+        }
+
         try {
             $session = \Stripe\Checkout\Session::create( [
                 'mode'           => 'payment',
@@ -167,10 +184,7 @@ class PC_Payments {
                 'success_url'    => $success_url,
                 'cancel_url'     => $cancel_url,
                 'customer_email' => wp_get_current_user()->user_email,
-                'metadata'       => [
-                    'pc_payment_token' => $token,
-                    'pc_user_id'       => (string) $user_id,
-                ],
+                'metadata'       => $metadata,
             ] );
         } catch ( \Throwable $e ) {
             error_log( '[PC_Payments::maybe_handle_payment_link] Stripe session error : ' . $e->getMessage() );
@@ -252,58 +266,174 @@ class PC_Payments {
 
         // Paiement groupé par token (plusieurs photos en une session)
         if ( $token !== '' ) {
-            $this->on_token_checkout_completed( $token, $session );
+            $this->on_token_checkout_completed( $token, $session, $user_id );
         }
     }
 
     /**
-     * Phase 2 Task 9 : finalise un paiement groupé identifié par son payment_token.
+     * Photos réglées par une session, d'après ses métadonnées `pc_photos` (« id:centimes,… »).
      *
-     * Bascule toutes les lignes encore `en_attente` du token vers `paiement_recu`
-     * et déclenche la cascade (Fluent CRM + catalogue) pour chaque photo.
-     *
-     * Idempotent : Stripe peut renvoyer checkout.session.completed plusieurs fois.
-     * On ne touche que les lignes `en_attente`, donc un rejeu n'a aucun effet.
-     * Le montant par ligne (`montant_centimes`) n'est jamais écrasé par `amount_total`.
+     * @return array<int,int> photo_id => montant en centimes ; vide si la session n'en a pas
+     *                        (sessions créées avant l'ajout de cette métadonnée).
      */
-    private function on_token_checkout_completed( string $token, object $session ): void {
-        global $wpdb;
-        $table = PC_Database::table( PC_Database::TABLE_PAYMENTS );
-
-        $rows = $wpdb->get_results( $wpdb->prepare(
-            "SELECT id, photo_id, user_id, montant_centimes FROM {$table}
-             WHERE payment_token = %s AND statut_paiement = 'en_attente'",
-            $token
-        ) );
-
-        if ( empty( $rows ) ) return;
-
-        $reference = (string) ( $session->payment_intent ?? $session->id );
-        $tag_paye  = (int) PC_Settings::get( 'fluent_tag_paye', 0 );
-        $user_id   = 0;
-        $nb_payees = 0;
-        $montant   = 0;
-        foreach ( $rows as $row ) {
-            // Condition sur en_attente : si deux livraisons du webhook arrivent en parallèle,
-            // seule celle qui fait réellement passer la ligne la compte (pas d'e-mail en double).
-            $n = $wpdb->update(
-                $table,
-                [
-                    'statut_paiement'   => 'paiement_recu',
-                    'reference_externe' => $reference,
-                    'methode'           => 'stripe_checkout',
-                ],
-                [ 'id' => (int) $row->id, 'statut_paiement' => 'en_attente' ]
-            );
-            // NE PAS changer le statut jury de la photo : elle reste en_attente, juste « payée ».
-            $user_id = (int) $row->user_id; // toutes les lignes d'un token partagent le même candidat
-            if ( $n ) {
-                $nb_payees++;
-                $montant += (int) $row->montant_centimes;
+    private function photos_de_la_session( object $session ): array {
+        $brut   = (string) ( $session->metadata->pc_photos ?? '' );
+        $photos = [];
+        foreach ( array_filter( explode( ',', $brut ) ) as $paire ) {
+            if ( preg_match( '/^(\d+):(\d+)$/', trim( $paire ), $m ) && (int) $m[1] > 0 ) {
+                $photos[ (int) $m[1] ] = (int) $m[2];
             }
         }
+        return $photos;
+    }
 
-        if ( $user_id > 0 && $nb_payees > 0 ) {
+    /**
+     * Phase 2 Task 9 : finalise un paiement groupé.
+     *
+     * Les photos réglées viennent des métadonnées de la session (`pc_photos`) et, à défaut
+     * (sessions plus anciennes), des lignes `en_attente` du payment_token. Chaque photo est
+     * enregistrée même si le candidat a régénéré son panier pendant qu'il payait : cette
+     * régénération supprime les lignes du jeton précédent, et sans cela l'argent reçu ne
+     * laissait aucune trace et les photos n'allaient pas au jury.
+     *
+     * Pour chaque photo :
+     * - supprimée : signalé dans le journal (à rembourser), rien d'enregistré ;
+     * - plus en_attente (session payée après la clôture, par ex.) : signalé, mais enregistré ;
+     * - déjà payée par cette référence : rejeu de Stripe, rien à faire ;
+     * - déjà payée par une autre référence : double paiement, signalé dans le journal
+     *   (à rembourser depuis Stripe) et non compté ;
+     * - une ligne `en_attente` existe (celle du jeton de préférence) : elle passe en `paiement_recu` ;
+     * - aucune ligne : une ligne `paiement_recu` est créée.
+     *
+     * Idempotent, y compris si des livraisons arrivent en parallèle : verrou MySQL par
+     * candidat, et mises à jour conditionnées par `en_attente`.
+     *
+     * Limite : au-delà d'environ 45 photos, la liste ne tient plus dans une métadonnée
+     * Stripe (500 caractères) ; la session repose alors sur les lignes du jeton, comme avant.
+     * Le montant par photo n'est jamais déduit de `amount_total`.
+     * Le statut jury de la photo ne change pas : elle reste en_attente, juste « payée ».
+     */
+    private function on_token_checkout_completed( string $token, object $session, int $user_id ): void {
+        global $wpdb;
+        $table    = PC_Database::table( PC_Database::TABLE_PAYMENTS );
+        $photos_t = PC_Database::table( PC_Database::TABLE_PHOTOS );
+
+        $reference = (string) ( $session->payment_intent ?? $session->id );
+        // Verrou par candidat, pas par référence : deux paiements différents des mêmes
+        // photos (deux onglets) livrés en parallèle sont traités l'un après l'autre, et le
+        // second est bien reconnu comme double paiement.
+        $verrou    = 'pc_paiement_u' . $user_id;
+        if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 10)', $verrou ) ) ) {
+            // Stripe renverra l'événement : mieux vaut un 500 qu'un paiement traité deux fois.
+            error_log( '[PC_Payments::webhook] verrou indisponible pour le candidat ' . $user_id . ', ' . $reference );
+            http_response_code( 500 );
+            echo 'Occupé, réessayer.';
+            exit;
+        }
+
+        try {
+            $lignes_jeton = $wpdb->get_results( $wpdb->prepare(
+                "SELECT id, photo_id, montant_centimes FROM {$table}
+                 WHERE payment_token = %s AND user_id = %d AND statut_paiement = 'en_attente'",
+                $token, $user_id
+            ) );
+
+            $photos = $this->photos_de_la_session( $session );
+            if ( empty( $photos ) ) {
+                foreach ( $lignes_jeton as $l ) {
+                    $photos[ (int) $l->photo_id ] = (int) $l->montant_centimes;
+                }
+            }
+            if ( empty( $photos ) ) return;
+
+            $ligne_du_jeton = [];
+            foreach ( $lignes_jeton as $l ) {
+                $ligne_du_jeton[ (int) $l->photo_id ] = (int) $l->id;
+            }
+
+            $devise    = strtoupper( (string) ( $session->currency ?? PC_Settings::get( 'devise', 'EUR' ) ) );
+            $nb_payees = 0;
+            $montant   = 0;
+            foreach ( $photos as $photo_id => $cts ) {
+                $deja = $wpdb->get_col( $wpdb->prepare(
+                    "SELECT reference_externe FROM {$table}
+                     WHERE photo_id = %d AND user_id = %d AND statut_paiement = 'paiement_recu'",
+                    $photo_id, $user_id
+                ) );
+                if ( in_array( $reference, $deja, true ) ) {
+                    continue; // rejeu
+                }
+                if ( ! empty( $deja ) ) {
+                    error_log( sprintf(
+                        '[PC_Payments::webhook] DOUBLE PAIEMENT à rembourser : photo %d du candidat %d déjà payée (%s), de nouveau par %s (%d cts)',
+                        $photo_id, $user_id, implode( ', ', $deja ), $reference, $cts
+                    ) );
+                    continue;
+                }
+
+                $statut_photo = $wpdb->get_var( $wpdb->prepare(
+                    "SELECT statut FROM {$photos_t} WHERE id = %d AND user_id = %d",
+                    $photo_id, $user_id
+                ) );
+                if ( null === $statut_photo ) {
+                    error_log( sprintf(
+                        '[PC_Payments::webhook] paiement reçu pour une photo supprimée, à rembourser : photo %d du candidat %d, %s (%d cts)',
+                        $photo_id, $user_id, $reference, $cts
+                    ) );
+                    continue;
+                }
+                if ( 'en_attente' !== $statut_photo ) {
+                    // Session payée tardivement (une session Stripe reste ouverte 24 h), par ex.
+                    // après la clôture : le paiement est enregistré, mais la photo n'ira pas au jury.
+                    error_log( sprintf(
+                        '[PC_Payments::webhook] photo %d du candidat %d payée alors qu\'elle est « %s », à vérifier ou rembourser : %s (%d cts)',
+                        $photo_id, $user_id, $statut_photo, $reference, $cts
+                    ) );
+                }
+
+                $ligne_id = $ligne_du_jeton[ $photo_id ] ?? (int) $wpdb->get_var( $wpdb->prepare(
+                    "SELECT id FROM {$table}
+                     WHERE photo_id = %d AND user_id = %d AND statut_paiement = 'en_attente'
+                     ORDER BY id DESC LIMIT 1",
+                    $photo_id, $user_id
+                ) );
+
+                if ( $ligne_id ) {
+                    $n = $wpdb->update(
+                        $table,
+                        [
+                            'statut_paiement'   => 'paiement_recu',
+                            'reference_externe' => $reference,
+                            'methode'           => 'stripe_checkout',
+                            'montant_centimes'  => $cts,
+                            'payment_token'     => $token,
+                        ],
+                        [ 'id' => $ligne_id, 'statut_paiement' => 'en_attente' ]
+                    );
+                } else {
+                    $n = $wpdb->insert( $table, [
+                        'photo_id'          => $photo_id,
+                        'user_id'           => $user_id,
+                        'montant_centimes'  => $cts,
+                        'devise'            => $devise,
+                        'statut_paiement'   => 'paiement_recu',
+                        'reference_externe' => $reference,
+                        'methode'           => 'stripe_checkout',
+                        'payment_token'     => $token,
+                    ] );
+                }
+
+                if ( $n ) {
+                    $nb_payees++;
+                    $montant += $cts;
+                }
+            }
+        } finally {
+            $wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $verrou ) );
+        }
+
+        $tag_paye = (int) PC_Settings::get( 'fluent_tag_paye', 0 );
+        if ( $nb_payees > 0 ) {
             do_action( 'pc_paiement_panier_recu', $user_id, $tag_paye );
             // E-mail de confirmation par événement cron immédiat : la lenteur éventuelle du SMTP
             // ne retarde ni le tag CRM ni la réponse à Stripe.
@@ -422,6 +552,8 @@ class PC_Payments {
         foreach ( $photo_ids as $pid ) {
             // Nettoyer une éventuelle ligne en_attente orpheline (panier abandonné).
             // Borné par user_id : on ne touche que les lignes du candidat courant.
+            // Si la session Stripe du jeton précédent est payée malgré tout, le webhook
+            // retrouve ses photos dans les métadonnées de la session (pc_photos).
             $wpdb->delete( $payments_t, [ 'photo_id' => (int) $pid, 'user_id' => $user_id, 'statut_paiement' => 'en_attente' ] );
             $wpdb->insert( $payments_t, [
                 'photo_id'         => (int) $pid,

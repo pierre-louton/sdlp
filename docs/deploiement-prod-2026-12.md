@@ -10,6 +10,7 @@ Mise en production des PR suivantes, fusionnées dans `main` en décembre 2026, 
 - [#15](https://github.com/pierre-louton/sdlp/pull/15) — Lien de l'e-mail de relance vers le panier du profil
 - [#18](https://github.com/pierre-louton/sdlp/pull/18) — Règle de délibération du jury réglable dans wp-admin (majorité, unanimité, quorum)
 - [#22](https://github.com/pierre-louton/sdlp/pull/22) — Webhook Stripe : il n'était jamais traité (aucun paiement enregistré)
+- [#24](https://github.com/pierre-louton/sdlp/pull/24) — Paiement Stripe : n'est plus perdu quand le candidat régénère son panier pendant qu'il paie ; double paiement signalé dans le journal PHP
 
 > **À faire en premier, même sans déployer :** supprimer en prod les soumissions des formulaires Fluent Forms « Inscription photographe » (n° 4) et « Modification-profil » (n° 5). Elles contiennent des mots de passe en clair (phase 2).
 

@@ -1,6 +1,6 @@
 # Mise à jour du site distant pour les testeurs — décembre 2026
 
-Le site distant (`https://news.photo-club-pavillonnais.fr`, hébergé chez O2Switch) sert pour l'instant de **préproduction** : il reste en mode test (clés Stripe `sk_test_`, jury forcé ouvert, dépôt, jury et catalogue ouverts en même temps) pour accueillir des testeurs. Ce guide le met à jour avec le code de `main` (commit `3fcc825` : PR #8 à #20 et correctif du webhook Stripe, PR #22).
+Le site distant (`https://news.photo-club-pavillonnais.fr`, hébergé chez O2Switch) sert pour l'instant de **préproduction** : il reste en mode test (clés Stripe `sk_test_`, jury forcé ouvert, dépôt, jury et catalogue ouverts en même temps) pour accueillir des testeurs. Ce guide le met à jour avec le code de `main` (commit `587c08b` : PR #8 à #20 et correctifs du paiement Stripe : webhook, PR #22, et paiement perdu quand le panier est régénéré, PR #24).
 
 La checklist [`deploiement-prod-2026-12.md`](deploiement-prod-2026-12.md) reste la référence pour la future ouverture réelle. Pour la mise à jour d'aujourd'hui, suivre ce guide.
 
@@ -23,13 +23,29 @@ La checklist [`deploiement-prod-2026-12.md`](deploiement-prod-2026-12.md) reste 
 
 ## Paquet de livraison
 
-Préparé hors du dépôt dans `C:\www\sdlp-livraisons\preprod-20261217\` à partir de `main` (`3fcc825`) :
+Préparé hors du dépôt dans `C:\www\sdlp-livraisons\preprod-20261217\` à partir de `main` (`587c08b`) :
 
 | Fichier | Contenu |
 |---|---|
-| `photo-contest-3fcc825.tgz` | dossier `photo-contest/` complet, **sans** `vendor/` (non versionné, on garde celui du serveur) ni `tests/` (scripts qui écrivent en base, à ne jamais mettre sur un serveur) |
-| `mu-plugins-3fcc825.tgz` | `pc-login-redirect.php` et `pc-local-mail-catcher.php` |
-| `SHA1SUMS-3fcc825.txt` | empreintes des 48 fichiers, chemins relatifs à la racine WordPress, pour `sha1sum -c` |
+| `photo-contest-587c08b.tgz` | dossier `photo-contest/` complet, **sans** `vendor/` (non versionné, on garde celui du serveur) ni `tests/` (scripts qui écrivent en base, à ne jamais mettre sur un serveur) |
+| `mu-plugins-587c08b.tgz` | `pc-login-redirect.php` et `pc-local-mail-catcher.php` |
+| `SHA1SUMS-587c08b.txt` | empreintes des 48 fichiers, chemins relatifs à la racine WordPress, pour `sha1sum -c` |
+
+Pour reconstruire le paquet après une nouvelle fusion (Git Bash, à la racine du dépôt, `main` à jour), puis remplacer `587c08b` par la nouvelle révision dans ce guide :
+
+```bash
+REV=$(git rev-parse --short HEAD); D=/c/www/sdlp-livraisons/preprod-20261217; W=$(mktemp -d)
+# core.autocrlf=false : sinon, sous Windows, git archive convertit les fins de ligne en CRLF
+git -c core.autocrlf=false archive "$REV" wp-content/plugins/photo-contest \
+  wp-content/mu-plugins/pc-login-redirect.php wp-content/mu-plugins/pc-local-mail-catcher.php | tar x -C "$W"
+rm -rf "$W/wp-content/plugins/photo-contest/tests" "$W/wp-content/plugins/photo-contest/vendor"
+( cd "$W/wp-content/plugins" && tar czf "$D/photo-contest-$REV.tgz" photo-contest )
+( cd "$W/wp-content/mu-plugins" && tar czf "$D/mu-plugins-$REV.tgz" pc-login-redirect.php pc-local-mail-catcher.php )
+( cd "$W" && find wp-content -type f | sort | xargs sha1sum -b > "$D/SHA1SUMS-$REV.txt" )
+rm -rf "$W"
+```
+
+Ne pas contrôler ces empreintes sur la copie de travail Windows : git y a converti une partie des fichiers en CRLF, ils diffèrent donc du paquet sans que le code diffère.
 
 Déposer les trois fichiers par SFTP dans `~/livraison/` (hors du site).
 
@@ -41,7 +57,7 @@ Déposer les trois fichiers par SFTP dans `~/livraison/` (hors du site).
 RACINE=~/news.photo-club-pavillonnais.fr   # racine WordPress du sous-domaine : à confirmer dans cPanel → Domaines
 SITE="https://news.photo-club-pavillonnais.fr"
 P="wp_"                                     # préfixe des tables (wp db prefix)
-REV="3fcc825"
+REV="587c08b"
 L=~/livraison
 MAIL="adresse-de-test@exemple.fr"           # boîte de test : le site distant envoie de vrais e-mails
 cd "$RACINE" && [ "$(wp option get home)" = "$SITE" ] && echo "OK : bonne installation WordPress" || echo "STOP : mauvaise racine, corriger RACINE"

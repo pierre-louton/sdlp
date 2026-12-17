@@ -245,7 +245,7 @@ class PC_Admin {
             esc_html__( 'URL webhook à déclarer dans votre dashboard Stripe :', PC_TEXT_DOMAIN ),
             esc_html( $webhook_url )
         );
-        echo '<p>' . esc_html__( 'Événements à écouter : checkout.session.completed, payment_intent.payment_failed', PC_TEXT_DOMAIN ) . '</p>';
+        echo '<p>' . esc_html__( 'Événements à écouter : checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed', PC_TEXT_DOMAIN ) . '</p>';
         echo '<hr><h2>' . esc_html__( 'Installation des dépendances', PC_TEXT_DOMAIN ) . '</h2>';
         echo '<p><code>cd ' . esc_html( PC_PLUGIN_DIR ) . ' && composer install</code></p>';
         echo '</div>';

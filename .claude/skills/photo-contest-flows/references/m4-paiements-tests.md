@@ -24,7 +24,9 @@ maybe_handle_payment_link() (plugins_loaded:20, Elementor-safe)
             → valide token UUID v4 + ownership user_id → Stripe Checkout
               (1 line_item par ligne en_attente, metadata pc_payment_token + pc_user_id)
                     ↓
-Stripe → webhook checkout.session.completed → on_checkout_completed()
+Stripe → webhook checkout.session.completed (payment_status = paid ; sinon, moyen différé :
+         checkout.session.async_payment_succeeded, ou async_payment_failed → journal seulement)
+       → on_checkout_completed()
             → détecte pc_payment_token → on_token_checkout_completed()
             → chaque ligne en_attente du token → paiement_recu (UPDATE conditionné à en_attente)
             → reference_externe = payment_intent (posée ICI uniquement)

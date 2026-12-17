@@ -52,14 +52,15 @@ $signe = function ( string $corps, string $cle ) : string {
 	return 't=' . $t . ',v1=' . hash_hmac( 'sha256', $t . '.' . $corps, $cle );
 };
 // $photos : métadonnée pc_photos (« id:centimes,… ») ; vide = session créée avant son ajout.
-$evenement = function ( string $jeton, string $photos = '', ?string $ref = null ) use ( $reference, &$uid ): string {
+// $type et $statut : événement Stripe et payment_status de la session (paiement différé : unpaid).
+$evenement = function ( string $jeton, string $photos = '', ?string $ref = null, string $type = 'checkout.session.completed', string $statut = 'paid' ) use ( $reference, &$uid ): string {
 	$metadata = [ 'pc_user_id' => (string) $uid, 'pc_payment_token' => $jeton ];
 	if ( '' !== $photos ) $metadata['pc_photos'] = $photos;
 	return wp_json_encode( [
-		'id' => 'evt_test_webhook', 'object' => 'event', 'type' => 'checkout.session.completed',
+		'id' => 'evt_test_webhook', 'object' => 'event', 'type' => $type,
 		'data' => [ 'object' => [
 			'id' => 'cs_test_webhook', 'object' => 'checkout.session', 'payment_intent' => $ref ?? $reference,
-			'currency' => 'eur', 'metadata' => $metadata,
+			'payment_status' => $statut, 'currency' => 'eur', 'metadata' => $metadata,
 		] ],
 	] );
 };
@@ -206,6 +207,26 @@ try {
 	$verifie( 200 === $code && 'paiement_recu' === $wpdb->get_var( $wpdb->prepare( "SELECT statut_paiement FROM {$payments_t} WHERE photo_id = %d AND reference_externe = %s", $p7, $ref_d ) ),
 		"paiement enregistré (signalé dans le journal PHP) ($code)" );
 	$verifie( 'refusee' === $wpdb->get_var( $wpdb->prepare( "SELECT statut FROM {$photos_t} WHERE id = %d", $p7 ) ), 'la photo reste refusée' );
+
+	echo "\n== Paiement différé (prélèvement SEPA…) ==\n";
+	$p8 = $nouvelle_photo( 'Test webhook 8 (SEPA)' );
+	$jeton_e = wp_generate_uuid4();
+	$wpdb->insert( $payments_t, [ 'photo_id' => $p8, 'user_id' => $uid, 'montant_centimes' => 200, 'devise' => 'EUR',
+		'statut_paiement' => 'en_attente', 'payment_token' => $jeton_e, 'methode' => 'stripe_checkout' ] );
+	$statut_p8 = fn() => $wpdb->get_var( $wpdb->prepare( "SELECT statut_paiement FROM {$payments_t} WHERE photo_id = %d", $p8 ) );
+	$ref_e = 'pi_test_sepa_' . wp_generate_password( 6, false );
+	foreach ( [
+		[ 'checkout.session.completed', 'unpaid', 'session terminée mais non réglée : rien enregistré' ],
+		[ 'checkout.session.async_payment_failed', 'unpaid', 'prélèvement échoué : la photo reste à payer' ],
+		[ 'checkout.session.async_payment_succeeded', 'unpaid', 'confirmation sans statut « paid » : rien enregistré' ],
+	] as [ $type, $statut, $libelle ] ) {
+		$corps_e = $evenement( $jeton_e, "{$p8}:200", $ref_e, $type, $statut );
+		[ $code ] = $appel( 'POST', $corps_e, $signe( $corps_e, $secret ) );
+		$verifie( 200 === $code && 'en_attente' === $statut_p8(), "$libelle ($code)" );
+	}
+	$corps_e = $evenement( $jeton_e, "{$p8}:200", $ref_e, 'checkout.session.async_payment_succeeded', 'paid' );
+	[ $code ] = $appel( 'POST', $corps_e, $signe( $corps_e, $secret ) );
+	$verifie( 200 === $code && 'paiement_recu' === $statut_p8(), "prélèvement réussi (async_payment_succeeded) : paiement enregistré ($code)" );
 } catch ( \Throwable $e ) {
 	$echecs++;
 	echo '  ✗ Erreur : ', $e->getMessage(), PHP_EOL;

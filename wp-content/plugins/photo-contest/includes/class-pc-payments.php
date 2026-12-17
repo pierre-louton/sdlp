@@ -249,9 +249,32 @@ class PC_Payments {
             http_response_code( 400 ); echo 'Signature invalide.'; return;
         }
 
+        // Checkout propose les moyens de paiement activés dans le tableau de bord Stripe.
+        // Avec un moyen différé (prélèvement SEPA…), checkout.session.completed arrive
+        // avec payment_status « unpaid » : l'argent n'est pas encore reçu. Le paiement est
+        // alors enregistré à checkout.session.async_payment_succeeded.
+        $session = $event->data->object;
         switch ( $event->type ) {
             case 'checkout.session.completed':
-                $this->on_checkout_completed( $event->data->object );
+            case 'checkout.session.async_payment_succeeded':
+                $statut = (string) ( $session->payment_status ?? '' );
+                if ( 'paid' === $statut ) {
+                    $this->on_checkout_completed( $session );
+                } else {
+                    error_log( sprintf(
+                        '[PC_Payments::webhook] %s non enregistré : payment_status « %s » (session %s, candidat %d)%s',
+                        $event->type, $statut, (string) ( $session->id ?? '' ), (int) ( $session->metadata->pc_user_id ?? 0 ),
+                        'checkout.session.completed' === $event->type ? ' ; paiement différé, attendu checkout.session.async_payment_succeeded' : ''
+                    ) );
+                }
+                break;
+            case 'checkout.session.async_payment_failed':
+                // Les lignes restent en_attente : le candidat peut payer de nouveau, et les
+                // relances continuent.
+                error_log( sprintf(
+                    '[PC_Payments::webhook] paiement différé échoué (session %s, candidat %d) : photos toujours à payer',
+                    (string) ( $session->id ?? '' ), (int) ( $session->metadata->pc_user_id ?? 0 )
+                ) );
                 break;
         }
 

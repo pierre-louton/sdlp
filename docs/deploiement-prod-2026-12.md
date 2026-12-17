@@ -101,10 +101,10 @@ Indépendant du déploiement : à faire tout de suite.
   ```bash
   wp db query "SELECT id, title FROM ${P}fc_lists ORDER BY id"
   ```
-- [ ] **Compter les contacts de candidats abonnés sans consentement.** Avant la PR #12, chaque candidat devenait contact « subscribed » (destinataire des campagnes) sans avoir coché la case. Sont comptés seulement : les contacts de candidats en « subscribed », sans la case cochée, hors import CSV du club, et rattachés à aucune liste du club. Ceux-là seront corrigés en phase 5.
+- [ ] **Compter les contacts de candidats abonnés sans consentement.** Avant la PR #12, chaque candidat devenait contact « subscribed » (destinataire des campagnes) sans avoir coché la case. Sont comptés seulement : les contacts de candidats en « subscribed », sans la case cochée, hors import CSV du club, et rattachés à aucune liste du club. Ceux-là seront corrigés en phase 5. À ce stade, le site est encore en schéma 2.0.0 : la colonne `opt_in_prochain` n'existe pas (elle arrive avec la migration, phase 4) et personne n'a donc pu cocher la case ; la requête ne s'en sert pas. En phase 5, après la migration, la correction en tient compte.
   ```bash
   [ "${LC:-0}" -gt 0 ] && [ "${LR:-0}" -gt 0 ] && echo "LC=$LC LR=$LR" || echo "STOP : renseigner LC et LR (étape précédente)"
-  wp db query "SELECT COUNT(*) AS a_corriger FROM ${P}fc_subscribers s JOIN ${P}users u ON u.user_email = s.email JOIN ${P}usermeta m ON m.user_id = u.ID AND m.meta_key = '${P}capabilities' AND m.meta_value LIKE '%pc_candidat%' LEFT JOIN ${P}pc_profiles pr ON pr.user_id = u.ID WHERE s.status = 'subscribed' AND COALESCE(pr.opt_in_prochain, 0) = 0 AND COALESCE(s.source, '') <> 'csv' AND NOT EXISTS (SELECT 1 FROM ${P}fc_subscriber_pivot pv WHERE pv.subscriber_id = s.id AND pv.object_type LIKE '%Lists' AND pv.object_id NOT IN ($LC, $LR))"
+  wp db query "SELECT COUNT(*) AS a_corriger FROM ${P}fc_subscribers s JOIN ${P}users u ON u.user_email = s.email JOIN ${P}usermeta m ON m.user_id = u.ID AND m.meta_key = '${P}capabilities' AND m.meta_value LIKE '%pc_candidat%' WHERE s.status = 'subscribed' AND COALESCE(s.source, '') <> 'csv' AND NOT EXISTS (SELECT 1 FROM ${P}fc_subscriber_pivot pv WHERE pv.subscriber_id = s.id AND pv.object_type LIKE '%Lists' AND pv.object_id NOT IN ($LC, $LR))"
   ```
 
 ## 4. Déployer le code
